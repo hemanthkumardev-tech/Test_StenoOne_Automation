@@ -315,7 +315,7 @@ class PublishPage {
      */
     async switchTab(tabName) {
         const tab = this.page.getByRole('tab', { name: new RegExp('^' + tabName, 'i') })
-            .or(this.page.locator('[role="tab"]').filter({ hasText: new RegExp('^' + tabName, 'i') }))
+            .or(this.page.locator('[role="tab"], button').filter({ hasText: new RegExp('^' + tabName, 'i') }))
             .first();
         await tab.waitFor({ state: 'visible', timeout: 30000 });
         await tab.click();

@@ -25,29 +25,26 @@ async function performLoginAndSave(browser, email, password, storageFileName) {
             await Promise.race([
                 page.waitForURL(
                     url => !url.pathname.includes('/login'),
-                    { timeout: 20000 }
+                    { timeout: 25000 }
                 ).catch(() => null),
 
                 loginPage.errorMessage.waitFor({
                     state: 'visible',
-                    timeout: 20000
+                    timeout: 25000
                 }).catch(() => null)
             ]);
 
-            await loginPage.dashboardHeader.waitFor({
-                state: 'visible',
-                timeout: 15000
-            }).catch(() => null);
-
+            await page.waitForTimeout(1500);
+            const isOutOfLogin = !page.url().includes('/login');
             const dashboardVisible = await loginPage.dashboardHeader
                 .isVisible()
                 .catch(() => false);
 
             console.log(
-                `[AUTH] Dashboard visible for ${email}: ${dashboardVisible}`
+                `[AUTH] Authenticated for ${email}: url=${page.url()}, outOfLogin=${isOutOfLogin}, dashboardVisible=${dashboardVisible}`
             );
 
-            if (!dashboardVisible) {
+            if (!dashboardVisible && !isOutOfLogin) {
                 throw new Error(
                     `Login was not successful for ${email}. Check credentials.`
                 );

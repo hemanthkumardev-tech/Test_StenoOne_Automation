@@ -29,15 +29,16 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
 
     async function ensureAuthenticated() {
         const authPath = path.join(__dirname, '..', '..', '.auth', 'sync_admin.json');
-        await page.goto('https://dev.steno.one/cases', { waitUntil: 'domcontentloaded', timeout: 35000 });
+        const baseUrl = (process.env.BASE_URL || 'https://dev.steno.one').replace(/\/+$/, '');
+        await page.goto(`${baseUrl}/cases`, { waitUntil: 'domcontentloaded', timeout: 35000 });
         await page.waitForTimeout(2000);
 
         if (page.url().includes('/login')) {
             console.log('[AUTH] Session expired, logging in as sync admin...');
-            const email = (process.env.SYNC_ADMIN_EMAIL || '').trim();
-            const password = (process.env.SYNC_ADMIN_PASSWORD || '').trim();
+            const email = (process.env.SYNC_ADMIN_EMAIL || process.env.STENO_EMAIL || '').trim();
+            const password = (process.env.SYNC_ADMIN_PASSWORD || process.env.STENO_PASSWORD || '').trim();
             if (!email || !password) {
-                throw new Error('SYNC_ADMIN_EMAIL or SYNC_ADMIN_PASSWORD missing in .env');
+                throw new Error('SYNC_ADMIN_EMAIL (or STENO_EMAIL) and SYNC_ADMIN_PASSWORD (or STENO_PASSWORD) missing in environment variables');
             }
             const loginPage = new LoginPage(page);
             await loginPage.navigateToLoginPage();
@@ -68,12 +69,10 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
         await ensureAuthenticated();
 
         // 2. Open dedicated test Case
-        await casesPage.caseRows.first().waitFor({ state: 'visible', timeout: 20000 });
         const caseSearch = casesPage.searchInput;
-        if (await caseSearch.isVisible().catch(() => false)) {
-            await caseSearch.fill(targetCaseName);
-            await page.waitForTimeout(1000);
-        }
+        await caseSearch.waitFor({ state: 'visible', timeout: 30000 });
+        await caseSearch.fill(targetCaseName);
+        await page.waitForTimeout(1000);
         await casesPage.caseRows.first().locator('td').first().click();
         await page.waitForURL(/\/cases\/[a-f0-9-]+/i, { timeout: 20000 });
         await expect(jobsPage.jobsHeading).toBeVisible({ timeout: 15000 });
@@ -103,14 +102,14 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
 
     test.afterAll(async () => {
         if (context) {
-            await context.close().catch(() => {});
+            await context.close().catch(() => { });
         }
     });
 
     // ==========================================
     // PUB-TC001: Open Transcript Section
     // ==========================================
-    test('PUB-TC001: Open Transcript section via Job Publish entry', async ({}, testInfo) => {
+    test('PUB-TC001: Open Transcript section via Job Publish entry', async ({ }, testInfo) => {
         test.setTimeout(75000);
 
         // Open Publish with initial transcript uploaded on setup screen if needed
@@ -130,7 +129,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC002: Verify Transcript File Info
     // ==========================================
-    test('PUB-TC002: Verify transcript file information is correctly displayed', async ({}, testInfo) => {
+    test('PUB-TC002: Verify transcript file information is correctly displayed', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
         // Verify File Info card displays the active transcript filename
@@ -153,7 +152,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC003 & PUB-TC004: Open Edit Transcript & Verify Controls
     // ==========================================
-    test('PUB-TC003 & PUB-TC004: Open Transcript Editor and verify Find/Replace, Repaginate, Save, Cancel controls', async ({}, testInfo) => {
+    test('PUB-TC003 & PUB-TC004: Open Transcript Editor and verify Find/Replace, Repaginate, Save, Cancel controls', async ({ }, testInfo) => {
         test.setTimeout(60000);
 
         await publishPage.editTranscriptButton.click();
@@ -178,7 +177,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC005: Find Text in Transcript
     // ==========================================
-    test('PUB-TC005: Find text in transcript using Find/Replace', async ({}, testInfo) => {
+    test('PUB-TC005: Find text in transcript using Find/Replace', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
         // Verify editor contains transcript content using .inputValue()
@@ -198,7 +197,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
         await page.waitForTimeout(500);
 
         // Close search dialog
-        await publishPage.closeFindReplaceButton.click().catch(() => {});
+        await publishPage.closeFindReplaceButton.click().catch(() => { });
 
         console.log('[PUB-TC005] Find phrase "UNITED STATES" verified in transcript editor.');
         await captureStepProof(page, testInfo, {
@@ -210,7 +209,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC006: Replace Text in Transcript
     // ==========================================
-    test('PUB-TC006: Replace text in transcript and verify replacement in editor', async ({}, testInfo) => {
+    test('PUB-TC006: Replace text in transcript and verify replacement in editor', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
         // Open Find / Replace dialog
@@ -234,7 +233,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
         }
 
         // Close search dialog
-        await publishPage.closeFindReplaceButton.click().catch(() => {});
+        await publishPage.closeFindReplaceButton.click().catch(() => { });
 
         // Verify updated text in editor textarea
         expect(updatedContent).toContain('UNITED STATES OF AMERICA');
@@ -249,7 +248,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC007: Cancel Transcript Editing (Discard Changes)
     // ==========================================
-    test('PUB-TC007: Cancel transcript editing and verify unsaved changes are discarded', async ({}, testInfo) => {
+    test('PUB-TC007: Cancel transcript editing and verify unsaved changes are discarded', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
         // Click Cancel to exit editor without saving dirty state
@@ -284,7 +283,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC008: Repaginate Transcript
     // ==========================================
-    test('PUB-TC008: Trigger Repaginate in Transcript Editor', async ({}, testInfo) => {
+    test('PUB-TC008: Trigger Repaginate in Transcript Editor', async ({ }, testInfo) => {
         test.setTimeout(60000);
 
         // Re-open editor
@@ -310,7 +309,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
 
         if (await publishPage.transcriptEditorHeading.isVisible().catch(() => false)) {
             console.log('[PUB-TC008] Retrying editor Cancel click...');
-            await publishPage.editorCancelButton.click({ force: true }).catch(() => {});
+            await publishPage.editorCancelButton.click({ force: true }).catch(() => { });
             await page.waitForTimeout(1000);
         }
 
@@ -326,7 +325,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC009: Save Transcript Changes
     // ==========================================
-    test('PUB-TC009: Save transcript changes and verify persistence', async ({}, testInfo) => {
+    test('PUB-TC009: Save transcript changes and verify persistence', async ({ }, testInfo) => {
         test.setTimeout(60000);
 
         // Re-open editor
@@ -339,7 +338,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
 
         // If modal doesn't close automatically on save, click Cancel
         if (await publishPage.transcriptEditorHeading.isVisible().catch(() => false)) {
-            await publishPage.editorCancelButton.click({ force: true }).catch(() => {});
+            await publishPage.editorCancelButton.click({ force: true }).catch(() => { });
         }
 
         // Verify File Info card is active
@@ -355,7 +354,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC010 & PUB-TC012: Add Files Modal & Unsupported Format Validation
     // ==========================================
-    test('PUB-TC010 & PUB-TC012: Test Add Files modal and validate unsupported file rejection', async ({}, testInfo) => {
+    test('PUB-TC010 & PUB-TC012: Test Add Files modal and validate unsupported file rejection', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
         await expect(publishPage.addFilesButton).toBeVisible();
@@ -405,7 +404,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC013: Errata Options and Append Behaviour
     // ==========================================
-    test('PUB-TC013: Configure Errata options and verify selection retention', async ({}, testInfo) => {
+    test('PUB-TC013: Configure Errata options and verify selection retention', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
         // Ensure any modal dialog is dismissed
@@ -450,7 +449,7 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     // ==========================================
     // PUB-TC014 (Additional): Metadata, Confidentiality & 30(b)(6) Persistence
     // ==========================================
-    test('PUB-TC014: Configure Metadata fields, Confidentiality level, and 30(b)(6) switch persistence', async ({}, testInfo) => {
+    test('PUB-TC014: Configure Metadata fields, Confidentiality level, and 30(b)(6) switch persistence', async ({ }, testInfo) => {
         test.setTimeout(60000);
 
         // Ensure no stray dropdowns are active

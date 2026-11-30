@@ -4,6 +4,7 @@ const path = require('path');
 const LoginPage = require('../pages/Login');
 const JobsPage = require('../pages/Jobs');
 const SyncGeneratorPage = require('../pages/SyncGenerator');
+const { captureStepProof } = require('../helpers/evidenceCapture');
 
 test.describe.configure({ mode: 'serial' });
 
@@ -67,7 +68,7 @@ test.describe('Sync Generator – Send To Publication & Recipient Distribution F
     // ─────────────────────────────────────────────────────────────────────────
     // Test 1: Navigate to Job Details and open Sync Generator Editor
     // ─────────────────────────────────────────────────────────────────────────
-    test('ST001: Navigate to Job Details and open Sync Generator Editor', async () => {
+    test('ST001: Navigate to Job Details and open Sync Generator Editor', async ({}, testInfo) => {
         test.setTimeout(60000);
         console.log(`[ST001] Navigating to Job Details: ${jobUrl}`);
         await page.goto(jobUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
@@ -94,12 +95,18 @@ test.describe('Sync Generator – Send To Publication & Recipient Distribution F
         expect(page.url()).toContain('/edit');
         console.log(`[ST001] Reached Sync Generator Editor: ${page.url()}`);
         await expect(syncPage.editorTitle).toBeVisible();
+
+        // Capture execution proof
+        await captureStepProof(page, testInfo, {
+            stepName: 'ST001_Editor_Navigation',
+            description: 'Navigated from Job Details into Sync Generator Editor'
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────────────
     // Test 2: Click Approve button and confirm Finalize in modal dialog
     // ─────────────────────────────────────────────────────────────────────────
-    test('ST002: Click Approve button and confirm Finalize in modal dialog', async () => {
+    test('ST002: Click Approve button and confirm Finalize in modal dialog', async ({}, testInfo) => {
         test.setTimeout(60000);
         const approveBtn = syncPage.editorApproveButton;
         const isApproveVisible = await approveBtn.isVisible({ timeout: 5000 }).catch(() => false);
@@ -124,12 +131,18 @@ test.describe('Sync Generator – Send To Publication & Recipient Distribution F
             await expect(syncPage.editorExportButton).toBeVisible();
             await expect(approveBtn).toBeHidden();
         }
+
+        // Capture execution proof
+        await captureStepProof(page, testInfo, {
+            stepName: 'ST002_Finalize_Dialog_And_Approval',
+            description: 'Verified Approve and Finalize dialog state'
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────────────
     // Test 3: Return to Job Details, verify Artifacts publication notice and enabled Send To button
     // ─────────────────────────────────────────────────────────────────────────
-    test('ST003: Return to Job Details, verify Artifacts status and enabled Send To button', async () => {
+    test('ST003: Return to Job Details, verify Artifacts status and enabled Send To button', async ({}, testInfo) => {
         test.setTimeout(60000);
         console.log(`[ST003] Returning to Job Details: ${jobUrl}`);
         await page.goto(jobUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
@@ -145,12 +158,18 @@ test.describe('Sync Generator – Send To Publication & Recipient Distribution F
         await expect(jobsPage.sendToButton).toBeVisible();
         await expect(jobsPage.sendToButton).toBeEnabled();
         console.log('[ST003] Send To button is enabled and publication notice verified.');
+
+        // Capture execution proof
+        await captureStepProof(page, testInfo, {
+            stepName: 'ST003_Artifacts_Send_To_Enabled',
+            description: 'Returned to Job Details; verified Artifacts count and enabled Send To button'
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────────────
     // Test 4: Click Send To button, verify link generation, and verify Send To modal dialog
     // ─────────────────────────────────────────────────────────────────────────
-    test('ST004: Click Send To button, verify link generation, and verify Send To modal dialog', async () => {
+    test('ST004: Click Send To button, verify link generation, and verify Send To modal dialog', async ({}, testInfo) => {
         test.setTimeout(60000);
         console.log('[ST004] Clicking Send To button...');
         await jobsPage.sendToButton.click();
@@ -169,12 +188,18 @@ test.describe('Sync Generator – Send To Publication & Recipient Distribution F
         await expect(jobsPage.sendToDialog.getByText('Product', { exact: true })).toBeVisible();
 
         console.log('[ST004] Send To modal dialog opened and Job Information section verified.');
+
+        // Capture execution proof
+        await captureStepProof(page, testInfo, {
+            stepName: 'ST004_Send_To_Modal_Opened',
+            description: 'Clicked Send To button; verified link generation and Job/Deposition details'
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────────────
     // Test 5: Fill and verify Send Configuration fields, select dropdowns, and Access Link options
     // ─────────────────────────────────────────────────────────────────────────
-    test('ST005: Fill and verify Send Configuration fields, dropdowns, and Access Link options', async () => {
+    test('ST005: Fill and verify Send Configuration fields, dropdowns, and Access Link options', async ({}, testInfo) => {
         test.setTimeout(60000);
         await expect(jobsPage.sendConfigurationHeading).toBeVisible();
 
@@ -233,12 +258,18 @@ test.describe('Sync Generator – Send To Publication & Recipient Distribution F
         await jobsPage.expirationDateInput.fill('2026-12-31');
         expect(await jobsPage.expirationDateInput.inputValue()).toBe('2026-12-31');
         console.log('[ST005] Default Expiration Date set to 2026-12-31.');
+
+        // Capture execution proof
+        await captureStepProof(page, testInfo, {
+            stepName: 'ST005_Send_Configuration_And_Access_Links',
+            description: 'Verified Email Template, Full Access vs View Only links, Formats, and Dates'
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────────────
     // Test 6: Test Add Group modal and options
     // ─────────────────────────────────────────────────────────────────────────
-    test('ST006: Test Add Group modal and options', async () => {
+    test('ST006: Test Add Group modal and options', async ({}, testInfo) => {
         test.setTimeout(60000);
         await expect(jobsPage.addGroupButton).toBeVisible();
         console.log('[ST006] Clicking Add Group button...');
@@ -247,6 +278,12 @@ test.describe('Sync Generator – Send To Publication & Recipient Distribution F
         // Verify Add Group modal opens
         await expect(jobsPage.addGroupDialog).toBeVisible({ timeout: 10000 });
         console.log('[ST006] Add Group dialog opened successfully.');
+
+        // Capture execution proof of Add Group dialog
+        await captureStepProof(page, testInfo, {
+            stepName: 'ST006_Add_Group_Modal',
+            description: 'Tested Add Group modal dialog appearance and form fields'
+        });
 
         // Close Add Group modal
         await jobsPage.closeAddGroupModal();
@@ -257,7 +294,7 @@ test.describe('Sync Generator – Send To Publication & Recipient Distribution F
     // ─────────────────────────────────────────────────────────────────────────
     // Test 7: Test Add Recipient modal, verify placeholders, fill fields, and submit
     // ─────────────────────────────────────────────────────────────────────────
-    test('ST007: Test Add Recipient modal, verify placeholders, fill fields, and submit', async () => {
+    test('ST007: Test Add Recipient modal, verify placeholders, fill fields, and submit', async ({}, testInfo) => {
         test.setTimeout(60000);
         await expect(jobsPage.addRecipientButton).toBeVisible();
         console.log('[ST007] Clicking Add Recipient button...');
@@ -300,16 +337,28 @@ test.describe('Sync Generator – Send To Publication & Recipient Distribution F
         await expect(recipientRow).toContainText('Sarah Connor');
         await expect(recipientRow).toContainText(testEmail);
         console.log(`[ST007] Recipient "Sarah Connor" (${testEmail}) successfully added to Recipients table.`);
+
+        // Capture execution proof
+        await captureStepProof(page, testInfo, {
+            stepName: 'ST007_Add_Recipient_Submitted',
+            description: 'Verified Add Recipient form submission and row added to Recipients table'
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────────────
     // Test 8: Verify Send To modal actions (Cancel / Send)
     // ─────────────────────────────────────────────────────────────────────────
-    test('ST008: Verify Send To modal actions and clean dismissal', async () => {
+    test('ST008: Verify Send To modal actions and clean dismissal', async ({}, testInfo) => {
         test.setTimeout(60000);
         await expect(jobsPage.sendToCancelButton).toBeVisible();
         await expect(jobsPage.sendToSubmitButton).toBeVisible();
         console.log('[ST008] Cancel and Send action buttons verified.');
+
+        // Capture execution proof before dismissal
+        await captureStepProof(page, testInfo, {
+            stepName: 'ST008_Send_To_Modal_Actions',
+            description: 'Verified Cancel and Send action buttons in Send To modal'
+        });
 
         // Dismiss the Send To modal cleanly
         console.log('[ST008] Dismissing Send To modal via Cancel button...');

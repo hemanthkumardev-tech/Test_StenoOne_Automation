@@ -17,7 +17,7 @@ class CasesPage {
         });
 
         this.searchInput = page.getByPlaceholder(
-            'Search name or case #…'
+            /Search name or case/i
         );
 
         this.casesTable = page.getByRole('table');
@@ -150,6 +150,7 @@ class CasesPage {
     async openCreateCaseForm() {
         await this.newCaseButton.click();
         await this.createDialog.waitFor();
+        await this.createDialog.getByText(/Loading products/i).waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
     }
 
     async fillCaseDetails({
@@ -272,7 +273,18 @@ class CasesPage {
 
     // Search and case actions
     async search(term) {
-        await this.searchInput.fill(term);
+        await this.searchInput.waitFor({ state: 'visible' });
+        const clearBtn = this.page.getByRole('button', { name: /clear search/i });
+        if (await clearBtn.isVisible().catch(() => false)) {
+            await clearBtn.click().catch(() => {});
+        } else {
+            await this.searchInput.fill('');
+        }
+
+        if (term) {
+            await this.searchInput.fill(term);
+            await this.searchInput.press('Enter').catch(() => {});
+        }
     }
 
     rowFor(text) {

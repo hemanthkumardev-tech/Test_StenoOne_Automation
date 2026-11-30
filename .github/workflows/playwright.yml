@@ -1,0 +1,90 @@
+name: StenoOne E2E Regression & Publish Automation
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    # Nightly regression run at 02:00 AM UTC (07:30 AM IST)
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Test suite to execute'
+        required: true
+        default: 'publish'
+        type: choice
+        options:
+          - 'publish'
+          - 'sync'
+          - 'all'
+      environment:
+        description: 'Target Environment Base URL'
+        required: false
+        default: 'https://dev.steno.one/'
+        type: string
+
+concurrency:
+  group: playwright-automation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Run Playwright E2E Tests
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium Browser & OS Dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Execute Playwright Test Suite
+        env:
+          CI: 'true'
+          CAPTURE_PROOF: 'true'
+          BASE_URL: ${{ github.event.inputs.environment || secrets.BASE_URL || 'https://dev.steno.one/' }}
+          SYNC_ADMIN_EMAIL: ${{ secrets.SYNC_ADMIN_EMAIL }}
+          SYNC_ADMIN_PASSWORD: ${{ secrets.SYNC_ADMIN_PASSWORD }}
+          STENO_EMAIL: ${{ secrets.STENO_EMAIL }}
+          STENO_PASSWORD: ${{ secrets.STENO_PASSWORD }}
+        run: |
+          SUITE="${{ github.event.inputs.suite }}"
+          if [ "$SUITE" = "sync" ]; then
+            echo "Running Sync Generator E2E Suite..."
+            npm run test:sync
+          elif [ "$SUITE" = "all" ]; then
+            echo "Running Full E2E Test Suite..."
+            npm run test:all
+          else
+            echo "Running Publish Business Workflow Suite (43 Tests)..."
+            npm run test:publish
+          fi
+
+      - name: Upload Playwright HTML Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-html-report
+          path: playwright-report/
+          retention-days: 14
+
+      - name: Upload Proof Evidence Screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publish-evidence-proofs
+          path: evidence/
+          retention-days: 14

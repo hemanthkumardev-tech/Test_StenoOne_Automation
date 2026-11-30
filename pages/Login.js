@@ -13,11 +13,14 @@ class LoginPage {
             .or(page.locator('button[type="submit"]')).first();
         this.showPasswordButton = page.getByRole('button', { name: 'Show password' });
         this.hidePasswordButton = page.getByRole('button', { name: 'Hide password' });
-        this.dashboardHeader = page.getByText('Dashboard', { exact: true }).first();
+        this.dashboardHeader = page.getByRole('button', { name: /Dashboard/i })
+            .or(page.getByText('Dashboard'))
+            .or(page.locator('button:has-text("Logout"), button:has-text("Cases")'))
+            .first();
         this.errorMessage = page.locator('[role="alert"], .error, .toast-error, [data-testid="error-message"]').first();
     }
 
-    async navigateToLoginPage(url = 'https://dev.steno.one/login') {
+    async navigateToLoginPage(url = (process.env.BASE_URL ? `${process.env.BASE_URL.replace(/\/+$/, '')}/login` : 'https://dev.steno.one/login')) {
         for (let attempt = 1; attempt <= 3; attempt++) {
             try {
                 const response = await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });

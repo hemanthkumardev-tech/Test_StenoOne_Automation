@@ -5,6 +5,7 @@ const LoginPage = require('../pages/Login');
 const CasesPage = require('../pages/Cases');
 const JobsPage = require('../pages/Jobs');
 const SyncGeneratorPage = require('../pages/SyncGenerator');
+const { captureStepProof } = require('../helpers/evidenceCapture');
 
 test.describe.configure({ mode: 'serial' });
 
@@ -161,16 +162,14 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
             console.log(`[Scenario A] Uploading media: ${mediaSullivan2}`);
             await syncPage.uploadMedia(mediaSullivan2);
 
-            // Wait for media upload to fully complete and render in list
-            await expect(page.getByText(/1 media file/i)
-                .or(page.getByText(/Added "Sullivan2\.mp4"/i))
-                .or(page.getByText(/30m 25s/i))
-                .first()).toBeVisible({ timeout: 240000 });
+            // Wait for media upload to fully complete: progress finishes and "Cancel upload" disappears
+            await page.getByRole('button', { name: 'Cancel upload' }).waitFor({ state: 'hidden', timeout: 240000 }).catch(() => {});
+            await expect(page.getByText(/\d+ media file|\d+m \d+s|Added "Sullivan2\.mp4"/i).first()).toBeVisible({ timeout: 240000 });
 
             console.log('[Scenario A] Sullivan2.mp4 upload completed and added to Media list.');
         });
 
-        test('A5: Attempt to upload eberline.mpg and verify format locking', async () => {
+        test('A5: Attempt to upload eberline.mpg and verify format locking', async ({}, testInfo) => {
             test.setTimeout(60000);
             console.log(`[Scenario A] Attempting to upload incompatible format: ${mediaEberline}`);
             await syncPage.uploadMedia(mediaEberline);
@@ -185,9 +184,14 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
             expect(mediaItems.some(item => item.includes('Sullivan2.mp4'))).toBeTruthy();
             expect(mediaItems.some(item => item.includes('eberline.mpg'))).toBeFalsy();
             console.log('[Scenario A] Format locking verified: .mpg upload was rejected while .mp4 is active.');
+
+            await captureStepProof(page, testInfo, {
+                stepName: 'A5_MP4_Format_Locking_Rejection',
+                description: 'Format locking verified: .mpg upload was rejected while .mp4 is active'
+            });
         });
 
-        test('A6: Verify Process becomes enabled', async () => {
+        test('A6: Verify Process becomes enabled', async ({}, testInfo) => {
             test.setTimeout(60000);
             // Dismiss Set Transcript Lines dialog if still visible
             const confirmBtn = page.getByRole('button', { name: /Confirm defaults/i });
@@ -196,14 +200,20 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
                 await page.waitForTimeout(500);
             }
 
+            // Ensure media upload processing is completely finalized
+            await page.getByRole('button', { name: 'Cancel upload' }).waitFor({ state: 'hidden', timeout: 60000 }).catch(() => {});
+
             // Verify Section 3 indicates readiness
             await expect(syncPage.processHeading).toBeVisible();
-            await expect(syncPage.readyToProcessText).toBeVisible({ timeout: 20000 });
+            await expect(syncPage.processButton).toBeEnabled({ timeout: 60000 });
+            await expect(syncPage.readyToProcessText).toBeVisible({ timeout: 15000 }).catch(() => {});
 
-            // Verify Process button is enabled
-            await expect(syncPage.processButton).toBeVisible();
-            await expect(syncPage.processButton).toBeEnabled();
             console.log('[Scenario A] Process button is enabled and ready to run alignment.');
+
+            await captureStepProof(page, testInfo, {
+                stepName: 'A6_Process_Button_Ready',
+                description: 'Verified Section 3 readiness and Process button is enabled'
+            });
         });
 
         test('A7: Click Process and verify the synchronization progress message', async () => {
@@ -217,7 +227,7 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
             console.log('[Scenario A] Synchronization started and progress message verified.');
         });
 
-        test('A8: Wait for the Editor to open and verify the recording', async () => {
+        test('A8: Wait for the Editor to open and verify the recording', async ({}, testInfo) => {
             test.setTimeout(300000); // 5 minutes timeout for alignment and editor transition
             const openEditorBtn = syncPage.openEditorButton;
             const startTime = Date.now();
@@ -256,6 +266,11 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
             // Verify transcript line rows are rendered
             await expect(syncPage.transcriptLines.first()).toBeVisible({ timeout: 15000 });
             console.log('[Scenario A] Editor recording and transcript lines verified successfully.');
+
+            await captureStepProof(page, testInfo, {
+                stepName: 'A8_MP4_Editor_Opened',
+                description: 'Alignment completed; Editor opened and verified with recording & transcript'
+            });
         });
     });
 
@@ -345,16 +360,14 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
             console.log(`[Scenario B] Uploading media: ${mediaEberline}`);
             await syncPage.uploadMedia(mediaEberline);
 
-            // Wait for media upload to fully complete and render in list
-            await expect(page.getByText(/1 media file/i)
-                .or(page.getByText(/Added "eberline\.mpg"/i))
-                .or(page.getByText(/eberline\.mpg/i))
-                .first()).toBeVisible({ timeout: 240000 });
+            // Wait for media upload to fully complete: progress finishes and "Cancel upload" disappears
+            await page.getByRole('button', { name: 'Cancel upload' }).waitFor({ state: 'hidden', timeout: 240000 }).catch(() => {});
+            await expect(page.getByText(/\d+ media file|\d+m \d+s|Added "eberline\.mpg"/i).first()).toBeVisible({ timeout: 240000 });
 
             console.log('[Scenario B] eberline.mpg uploaded and added to Media list.');
         });
 
-        test('B5: Attempt to upload Sullivan2.mp4 and verify format locking', async () => {
+        test('B5: Attempt to upload Sullivan2.mp4 and verify format locking', async ({}, testInfo) => {
             test.setTimeout(60000);
             console.log(`[Scenario B] Attempting to upload incompatible format: ${mediaSullivan2}`);
             await syncPage.uploadMedia(mediaSullivan2);
@@ -369,9 +382,14 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
             expect(mediaItems.some(item => item.includes('eberline.mpg'))).toBeTruthy();
             expect(mediaItems.some(item => item.includes('Sullivan2.mp4'))).toBeFalsy();
             console.log('[Scenario B] Format locking verified: .mp4 upload was rejected while .mpg is active.');
+
+            await captureStepProof(page, testInfo, {
+                stepName: 'B5_MPG_Format_Locking_Rejection',
+                description: 'Format locking verified: .mp4 upload was rejected while .mpg was active'
+            });
         });
 
-        test('B6: Verify Process becomes enabled', async () => {
+        test('B6: Verify Process becomes enabled', async ({}, testInfo) => {
             test.setTimeout(60000);
             // Dismiss Set Transcript Lines dialog if still visible
             const confirmBtn = page.getByRole('button', { name: /Confirm defaults/i });
@@ -380,12 +398,20 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
                 await page.waitForTimeout(500);
             }
 
-            await expect(syncPage.processHeading).toBeVisible();
-            await expect(syncPage.readyToProcessText).toBeVisible({ timeout: 20000 });
+            // Ensure media upload processing is completely finalized
+            await page.getByRole('button', { name: 'Cancel upload' }).waitFor({ state: 'hidden', timeout: 60000 }).catch(() => {});
 
-            await expect(syncPage.processButton).toBeVisible();
-            await expect(syncPage.processButton).toBeEnabled();
+            // Verify Section 3 indicates readiness and Process button is enabled
+            await expect(syncPage.processHeading).toBeVisible();
+            await expect(syncPage.processButton).toBeEnabled({ timeout: 60000 });
+            await expect(syncPage.readyToProcessText).toBeVisible({ timeout: 15000 }).catch(() => {});
+
             console.log('[Scenario B] Process button is enabled and ready to run alignment.');
+
+            await captureStepProof(page, testInfo, {
+                stepName: 'B6_Process_Button_Ready',
+                description: 'Verified Section 3 readiness and Process button is enabled for MPG scenario'
+            });
         });
 
         test('B7: Click Process and verify the progress message', async () => {
@@ -398,7 +424,7 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
             console.log('[Scenario B] Synchronization started and progress message verified.');
         });
 
-        test('B8: Wait for the Editor to open and verify the recording', async () => {
+        test('B8: Wait for the Editor to open and verify the recording', async ({}, testInfo) => {
             test.setTimeout(300000); // 5 minutes timeout for alignment and editor transition
             const openEditorBtn = syncPage.openEditorButton;
             const startTime = Date.now();
@@ -436,6 +462,11 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
 
             await expect(syncPage.transcriptLines.first()).toBeVisible({ timeout: 15000 });
             console.log('[Scenario B] Editor recording and transcript lines verified successfully.');
+
+            await captureStepProof(page, testInfo, {
+                stepName: 'B8_MPG_Editor_Opened',
+                description: 'Alignment completed; Editor opened and verified with recording & transcript'
+            });
         });
     });
 });

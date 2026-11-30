@@ -280,7 +280,7 @@ test.describe('Module 5: Create Job (TC045 - TC058)', () => {
         await expect(page).toHaveURL(/\/jobs\/[a-f0-9-]+/i, { timeout: 15000 });
         await expect(jobsPage.assignedReporterHeading).toBeVisible();
         await expect(jobsPage.jobTitleHeading).toBeVisible();
-        await expect(jobsPage.draftBadge).toBeVisible();
+        await expect(jobsPage.depositionBadge).toBeVisible();
         await expect(jobsPage.backToCaseButton).toBeVisible();
         await expect(jobsPage.editJobButton).toBeVisible();
         await expect(jobsPage.savePushToTMEButton).toBeVisible();

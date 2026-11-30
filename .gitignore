@@ -19,3 +19,4 @@ evidence/
 # Temporary archives and scratch scripts
 *.zip
 test_process.js
+archive/

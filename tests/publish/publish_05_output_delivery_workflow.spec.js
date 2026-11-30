@@ -22,6 +22,30 @@ test.describe('Publish – Section 5: Output Configuration & Deliverables Delive
     const eberlineMdb = path.resolve(__dirname, '../../test-data/publish_assets/Publish_Test_Assets/Eberline_Job/Transcript/eberline.mdb');
     const deliverablesDir = path.resolve(__dirname, '../../test-results/deliverables');
 
+    async function ensureAuthenticated() {
+        const authPath = path.join(__dirname, '..', '..', '.auth', 'sync_admin.json');
+        const baseUrl = (process.env.BASE_URL || 'https://dev.steno.one').replace(/\/+$/, '');
+        await page.goto(`${baseUrl}/cases`, { waitUntil: 'domcontentloaded', timeout: 35000 });
+        await page.waitForTimeout(2000);
+
+        if (page.url().includes('/login')) {
+            console.log('[AUTH] Session expired or not found, logging in as sync admin...');
+            const email = (process.env.SYNC_ADMIN_EMAIL || process.env.STENO_EMAIL || '').trim();
+            const password = (process.env.SYNC_ADMIN_PASSWORD || process.env.STENO_PASSWORD || '').trim();
+            if (!email || !password) {
+                throw new Error('SYNC_ADMIN_EMAIL (or STENO_EMAIL) and SYNC_ADMIN_PASSWORD (or STENO_PASSWORD) missing in environment variables');
+            }
+            const loginPage = new LoginPage(page);
+            await loginPage.navigateToLoginPage();
+            await loginPage.enterEmail(email);
+            await loginPage.enterPassword(password);
+            await loginPage.clickSignIn();
+            await page.waitForURL(url => !url.pathname.includes('/login'), { timeout: 25000 });
+            await context.storageState({ path: authPath });
+        }
+        expect(page.url()).not.toContain('/login');
+    }
+
     test.beforeAll(async ({ browser }) => {
         test.setTimeout(120000);
         // Ensure deliverables directory exists
@@ -30,26 +54,28 @@ test.describe('Publish – Section 5: Output Configuration & Deliverables Delive
         }
 
         const authStatePath = path.resolve(__dirname, '../../.auth/sync_admin.json');
-        context = await browser.newContext({
-            storageState: authStatePath,
+        const contextOptions = {
             viewport: { width: 1440, height: 900 },
             acceptDownloads: true
-        });
+        };
+        if (fs.existsSync(authStatePath)) {
+            contextOptions.storageState = authStatePath;
+        }
+
+        context = await browser.newContext(contextOptions);
         page = await context.newPage();
         publishPage = new PublishPage(page);
         jobsPage = new JobsPage(page);
         casesPage = new CasesPage(page);
 
-        // 1. Navigate to Cases
-        await page.goto('https://dev.steno.one/cases');
-        await page.waitForLoadState('networkidle');
+        // 1. Authenticate and enter Cases
+        await ensureAuthenticated();
 
         // 2. Select Dedicated Case
         const caseSearch = casesPage.searchInput;
-        if (await caseSearch.isVisible().catch(() => false)) {
-            await caseSearch.fill(dedicatedCaseName);
-            await page.waitForTimeout(1000);
-        }
+        await caseSearch.waitFor({ state: 'visible', timeout: 30000 });
+        await caseSearch.fill(dedicatedCaseName);
+        await page.waitForTimeout(1000);
         await casesPage.caseRows.first().locator('td').first().click();
         await page.waitForURL(/\/cases\/[a-f0-9-]+/i, { timeout: 20000 });
         await expect(jobsPage.jobsHeading).toBeVisible({ timeout: 15000 });

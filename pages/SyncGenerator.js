@@ -6,7 +6,7 @@ class SyncGeneratorPage {
         this.page = page;
 
         // Top Bar & Breadcrumb
-        this.breadcrumbSyncSetup = page.getByText('Sync Generator Setup', { exact: true });
+        this.breadcrumbSyncSetup = page.getByText(/Sync(?: Generator)? Setup/i);
         this.backToJobButton = page.getByRole('button', { name: /Back to Job/i })
             .or(page.getByText(/Back to Job/i));
         this.setupHeading = page.getByRole('heading', { name: 'Set up Sync job' })
@@ -55,7 +55,7 @@ class SyncGeneratorPage {
         this.uploadExhibitsButton = page.getByRole('button', { name: 'Upload' }).nth(2);
         this.showExhibitsArtifactsButton = page.getByRole('button', { name: 'Show Artifacts' }).nth(2);
         this.exhibitsFileInput = page.locator('input[type="file"][accept*=".pdf"], input[type="file"]').nth(2);
-        this.exhibitsNotice = page.getByText(/Exhibits \(\.pdf, \.jpg, \.png, \.tif\) are populated from Artifacts and linkable in Sync Generator/i);
+        this.exhibitsNotice = page.getByText(/Exhibits \(\.pdf, \.jpg, \.png, \.tif\) are populated from Artifacts and linkable in Sync(?: Generator)?/i);
         this.exhibitsCountBadge = page.getByText(/\d+ added/i);
         this.exhibitsList = page.locator('ul.space-y-1');
         this.exhibitsListItems = page.locator('ul.space-y-1 li');
@@ -79,7 +79,7 @@ class SyncGeneratorPage {
         this.readyToProcessText = page.getByText(/Ready to run alignment\. Click Process to begin\./i);
         this.processingStatusText = page.getByText(/Processing alignment…|Job submitted for processing|Processing/i);
         this.alignmentReadyText = page.getByText(/Alignment ready — [\d,]+ of [\d,]+ ASR words anchored/i);
-        this.orderReferenceText = page.getByText(/Order S\d+ · Sync Generator/i);
+        this.orderReferenceText = page.getByText(/Order S\d+ · Sync(?: Generator)?/i);
         this.openEditorButton = page.getByRole('link', { name: /Open Editor/i })
             .or(page.getByRole('button', { name: /Open Editor/i }));
         this.reprocessButton = page.getByRole('button', { name: /Re-process/i });

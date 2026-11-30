@@ -59,14 +59,14 @@ class JobsPage {
         // Job Details Page Elements
         this.jobTitleHeading = page.locator('h1, h2, h3').filter({ hasText: /^Job_/i }).first();
         this.backToCaseButton = page.getByRole('button', { name: /Back to/i }).or(page.getByText(/Back to/i)).first();
-        this.draftBadge = page.getByText('Draft', { exact: true });
-        this.depositionBadge = page.getByText('Deposition', { exact: true });
+        this.draftBadge = page.getByText(/Draft/i).first();
+        this.depositionBadge = page.getByText(/Deposition/i).first();
         this.editJobButton = page.getByRole('button', { name: 'Edit', exact: true });
         this.savePushToTMEButton = page.getByRole('button', { name: /Save, Then Push to TME/i });
 
         // Assigned Reporter Section & Modal
         this.assignedReporterHeading = page.getByRole('heading', { name: 'Assigned Reporter' });
-        this.assignedReporterSection = page.locator('section, div').filter({ has: page.getByRole('heading', { name: 'Assigned Reporter' }) }).first();
+        this.assignedReporterSection = this.assignedReporterHeading.locator('xpath=ancestor::div[contains(@class, "rounded") or contains(@class, "border")][1]').or(this.assignedReporterHeading.locator('..')).first();
         this.assignReporterButton = page.getByRole('button', { name: 'Assign Reporter' });
         this.noReporterAssignedMessage = page.getByText('No reporter assigned yet.');
         this.assignReporterDialog = page.getByRole('dialog').filter({
@@ -78,10 +78,10 @@ class JobsPage {
         this.assignReporterSubmitButton = this.assignReporterDialog.getByRole('button', { name: 'Assign', exact: true });
 
         // Artifacts Section
-        this.artifactsSection = page.locator('div.rounded-lg, div.border, section').filter({ has: page.getByRole('heading', { name: /Artifacts/i }) }).first();
-        this.artifactsHeading = this.artifactsSection.getByRole('heading', { name: /Artifacts/i });
+        this.artifactsHeading = page.getByRole('heading', { name: /Artifacts/i }).or(page.getByText(/^Artifacts(?:\s*\(\d+\))?$/i)).first();
+        this.artifactsSection = page.locator('div.rounded-lg, div.border, section').filter({ has: this.artifactsHeading }).first();
         this.uploadArtifactButton = page.getByRole('button', { name: 'Upload', exact: true });
-        this.artifactFileInput = this.artifactsSection.locator('input[type="file"]');
+        this.artifactFileInput = page.locator('input[type="file"]');
         this.noArtifactsMessage = page.getByText(/No artifacts yet/i);
         this.sendToPublicationNotice = page.getByText('Job must be Approved or have Publish artifacts to enable Send To publication.');
         this.sendToButton = page.getByRole('button', { name: 'Send To' });
@@ -155,7 +155,8 @@ class JobsPage {
         this.repositoryLinkSection = page.locator('div, section')
             .filter({ has: page.getByRole('heading', { name: 'Repository Link' }) }).first();
         this.repositoryLinkHeading = page.getByRole('heading', { name: 'Repository Link' });
-        this.repositoryLinkSubtext = page.getByText(/Single guest URL that grants access to both Sync Generator deliverables and Publish artifacts/i);
+        this.repositoryLinkSubtext = page.getByText(/Single guest URL that grants access to both (?:Sync|Sync Generator) deliverables and Publish artifacts/i)
+            .or(page.getByText(/Single guest URL that grants access/i)).first();
         this.formatsButton = page.getByRole('button', { name: /Formats/i });
         this.regenerateRepoButton = page.getByRole('button', { name: /Regenerate/i });
         this.generateRepoButton = page.getByRole('button', { name: 'Generate', exact: true });
@@ -188,13 +189,13 @@ class JobsPage {
 
         // Publication History & Sync Generator
         this.publicationHistoryHeading = page.getByRole('heading', { name: 'Publication History' });
+        this.syncGeneratorHeading = page.getByRole('heading', { name: /^(?:Sync Generator|Sync)$/i }).first();
         this.syncGeneratorSection = page.locator('div, section')
-            .filter({ has: page.getByRole('heading', { name: 'Sync Generator' }) }).first();
-        this.syncGeneratorHeading = page.getByRole('heading', { name: 'Sync Generator' });
+            .filter({ has: this.syncGeneratorHeading }).first();
         this.syncCompletedBadge = this.syncGeneratorSection.locator('div').filter({ hasText: /^Completed$/ }).first();
         this.syncAlignmentStats = this.syncGeneratorSection.getByText(/Aligned [\d,]+ of [\d,]+ ASR words/i);
-        this.openSyncGeneratorButton = this.syncGeneratorSection.getByRole('button', { name: /Open Sync Generator|Create sync job/i });
-        this.createSyncJobButton = this.syncGeneratorSection.getByRole('button', { name: /Create sync job|Open Sync Generator/i });
+        this.openSyncGeneratorButton = this.syncGeneratorSection.getByRole('button', { name: /Open Sync|Create sync job/i }).or(page.getByRole('button', { name: /Open Sync|Create sync job/i })).first();
+        this.createSyncJobButton = this.syncGeneratorSection.getByRole('button', { name: /Create sync job|Open Sync/i }).or(page.getByRole('button', { name: /Create sync job|Open Sync/i })).first();
 
         // Publish Card & Navigation
         this.publishSection = page.locator('div, section')

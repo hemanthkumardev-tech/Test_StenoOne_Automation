@@ -34,15 +34,16 @@ test.describe('Publish – Section 2: Signatures & Stamps Business Workflows', (
 
     async function ensureAuthenticated() {
         const authPath = path.join(__dirname, '..', '..', '.auth', 'sync_admin.json');
-        await page.goto('https://dev.steno.one/cases', { waitUntil: 'domcontentloaded', timeout: 35000 });
+        const baseUrl = (process.env.BASE_URL || 'https://dev.steno.one').replace(/\/+$/, '');
+        await page.goto(`${baseUrl}/cases`, { waitUntil: 'domcontentloaded', timeout: 35000 });
         await page.waitForTimeout(2000);
 
         if (page.url().includes('/login')) {
             console.log('[AUTH] Session expired, logging in as sync admin...');
-            const email = (process.env.SYNC_ADMIN_EMAIL || '').trim();
-            const password = (process.env.SYNC_ADMIN_PASSWORD || '').trim();
+            const email = (process.env.SYNC_ADMIN_EMAIL || process.env.STENO_EMAIL || '').trim();
+            const password = (process.env.SYNC_ADMIN_PASSWORD || process.env.STENO_PASSWORD || '').trim();
             if (!email || !password) {
-                throw new Error('SYNC_ADMIN_EMAIL or SYNC_ADMIN_PASSWORD missing in .env');
+                throw new Error('SYNC_ADMIN_EMAIL (or STENO_EMAIL) and SYNC_ADMIN_PASSWORD (or STENO_PASSWORD) missing in environment variables');
             }
             const loginPage = new LoginPage(page);
             await loginPage.navigateToLoginPage();
@@ -73,12 +74,10 @@ test.describe('Publish – Section 2: Signatures & Stamps Business Workflows', (
         await ensureAuthenticated();
 
         // 2. Open dedicated test Case
-        await casesPage.caseRows.first().waitFor({ state: 'visible', timeout: 20000 });
         const caseSearch = casesPage.searchInput;
-        if (await caseSearch.isVisible().catch(() => false)) {
-            await caseSearch.fill(targetCaseName);
-            await page.waitForTimeout(1000);
-        }
+        await caseSearch.waitFor({ state: 'visible', timeout: 30000 });
+        await caseSearch.fill(targetCaseName);
+        await page.waitForTimeout(1000);
         await casesPage.caseRows.first().locator('td').first().click();
         await page.waitForURL(/\/cases\/[a-f0-9-]+/i, { timeout: 20000 });
         await expect(jobsPage.jobsHeading).toBeVisible({ timeout: 15000 });

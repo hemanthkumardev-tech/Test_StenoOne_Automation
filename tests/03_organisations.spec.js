@@ -277,7 +277,7 @@ test.describe('Module 3: Organizations & My Organization (TC015 - TC025)', () =>
         const table = page.locator('table');
         await expect(table).toBeVisible({ timeout: 15000 });
         await expect(table.getByText(/Publish/i).first()).toBeVisible({ timeout: 10000 });
-        await expect(table.getByText(/Sync Generator/i).first()).toBeVisible({ timeout: 10000 });
+        await expect(table.getByText(/(?:Sync Generator|Sync)/i).first()).toBeVisible({ timeout: 10000 });
         await expect(table.getByText(/Capture/i).first()).toBeVisible({ timeout: 10000 });
         await expect(orgsPage.btnAllocateProductSeats).toBeVisible();
     });
