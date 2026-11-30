@@ -3,6 +3,8 @@
 const { defineConfig, devices } = require('@playwright/test');
 require('dotenv').config({ override: true });
 
+const isEvidenceMode = process.env.CAPTURE_PROOF === 'true' || process.env.EVIDENCE === 'true';
+
 module.exports = defineConfig({
 
     testDir: './tests',
@@ -17,14 +19,14 @@ module.exports = defineConfig({
 
     reporter: [
         ['list'],
-        ['html', { open: 'never' }]
+        ['html', { outputFolder: 'playwright-report', open: 'never' }]
     ],
 
     use: {
         baseURL: 'https://dev.steno.one/',
-        trace: 'on-first-retry',
-        screenshot: 'only-on-failure',
-        video: 'retain-on-failure',
+        trace: isEvidenceMode ? 'on' : 'on-first-retry',
+        screenshot: isEvidenceMode ? 'on' : 'only-on-failure',
+        video: isEvidenceMode ? 'on' : 'retain-on-failure',
         headless: false,
         launchOptions: {
             slowMo: 1000

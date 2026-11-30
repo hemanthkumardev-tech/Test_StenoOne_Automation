@@ -195,6 +195,54 @@ class JobsPage {
         this.syncAlignmentStats = this.syncGeneratorSection.getByText(/Aligned [\d,]+ of [\d,]+ ASR words/i);
         this.openSyncGeneratorButton = this.syncGeneratorSection.getByRole('button', { name: /Open Sync Generator|Create sync job/i });
         this.createSyncJobButton = this.syncGeneratorSection.getByRole('button', { name: /Create sync job|Open Sync Generator/i });
+
+        // Publish Card & Navigation
+        this.publishSection = page.locator('div, section')
+            .filter({ has: page.getByRole('heading', { name: 'Publish' }) }).first();
+        this.publishHeading = page.getByRole('heading', { name: 'Publish' });
+        this.publishDescription = page.getByText(/Generate a PDF from this job's transcript using Publish/i);
+        this.openPublishButton = page.getByRole('button', { name: /Open Publish/i })
+            .or(page.locator('button:has-text("Open Publish")'));
+    }
+
+    async navigateToPublish(transcriptPath = null) {
+        await this.openPublishButton.waitFor({ state: 'visible', timeout: 25000 });
+        await this.openPublishButton.click();
+        
+        // Wait for URL to transition to /publish/
+        await this.page.waitForURL(/\/publish\//i, { timeout: 35000 });
+        await this.page.waitForLoadState('domcontentloaded').catch(() => {});
+
+        // Check if the setup screen is presented by actively waiting up to 12s
+        const isSetupScreen = await this.page.waitForSelector('text=Set up Publish job', { timeout: 12000 })
+            .then(() => true)
+            .catch(() => false);
+
+        if (isSetupScreen) {
+            console.log('[PUBLISH NAV] Detected "Set up Publish job" screen...');
+            if (transcriptPath) {
+                const fileInput = this.page.locator('input[type="file"]').first();
+                await fileInput.waitFor({ state: 'attached', timeout: 15000 });
+                await fileInput.setInputFiles(transcriptPath);
+                console.log(`[PUBLISH NAV] Uploaded initial transcript: ${transcriptPath}`);
+                await this.page.waitForTimeout(2000);
+            }
+            const processBtn = this.page.getByRole('button', { name: /Process/i }).first();
+            await processBtn.waitFor({ state: 'visible', timeout: 15000 });
+            // Wait for button to be enabled once transcript is processed
+            for (let i = 0; i < 25; i++) {
+                if (await processBtn.isEnabled().catch(() => false)) break;
+                await this.page.waitForTimeout(500);
+            }
+            await processBtn.click();
+            console.log('[PUBLISH NAV] Clicked Process button, awaiting Publish workspace...');
+            // Wait for transition out of /setup into the Publish workspace
+            await this.page.waitForURL(url => url.pathname.includes('/publish/') && !url.pathname.includes('/setup'), { timeout: 45000 });
+            await this.page.waitForTimeout(3000);
+        } else {
+            console.log('[PUBLISH NAV] Direct entry into Publish workspace.');
+            await this.page.waitForTimeout(2000);
+        }
     }
 
     async openCreateJobModal() {
