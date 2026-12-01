@@ -1,247 +1,214 @@
 const { test, expect } = require('@playwright/test');
+const path = require('path');
 const DashboardPage = require('../pages/Dashboard');
 const OrganizationsPage = require('../pages/Organizations');
-const CasesPage = require('../pages/Cases');
+const { resolveTenantContext } = require('../helpers/tenantContext');
 
-const API_BASE = 'https://stenoonedev.azurewebsites.net';
-const FOREIGN_TENANT_ID = '00000000-0000-0000-0000-000000000000';
+const AUTH_TENANT_A = path.join(process.cwd(), '.auth', 'orgadmin.json');
+const AUTH_TENANT_B = path.join(process.cwd(), '.auth', 'sync_admin.json');
 
 test.describe('Module 15: RBAC & Security Access Control (TC073 - TC080)', () => {
     test.setTimeout(60000);
 
+    let tenantA;
+    let tenantB;
     let dashboardPage;
     let orgsPage;
-    let casesPage;
+
+    test.beforeAll(async ({ browser }) => {
+        test.setTimeout(90000);
+        // Resolve two real, distinct organizations from their authenticated sessions
+        tenantA = await resolveTenantContext(browser, AUTH_TENANT_A);
+        tenantB = await resolveTenantContext(browser, AUTH_TENANT_B);
+
+        expect(tenantA.orgId).toMatch(/^[a-f0-9-]{36}$/i);
+        expect(tenantB.orgId).toMatch(/^[a-f0-9-]{36}$/i);
+        expect(tenantB.orgId, 'Cross-tenant tests require two distinct real organizations').not.toBe(tenantA.orgId);
+        expect(tenantA.authHeader, 'Tenant A Bearer token must be captured for authenticated API tests').toMatch(/^Bearer /i);
+        expect(tenantB.authHeader, 'Tenant B Bearer token must be captured for verification').toMatch(/^Bearer /i);
+        expect(tenantB.sampleCase?.id, 'Tenant B must have at least one real case to test cross-tenant isolation').toBeTruthy();
+
+        console.log(`[RBAC SETUP] Tenant A: ${tenantA.orgName} (${tenantA.orgId})`);
+        console.log(`[RBAC SETUP] Tenant B: ${tenantB.orgName} (${tenantB.orgId}), sampleCase=${tenantB.sampleCase.id}`);
+    });
 
     test.beforeEach(async ({ page }) => {
         dashboardPage = new DashboardPage(page);
         orgsPage = new OrganizationsPage(page);
-        casesPage = new CasesPage(page);
     });
 
     /**
-     * ATTACK SURFACE 1: Horizontal IDOR & Cross-Tenant / Cross-User Data Access
+     * ATTACK SURFACE 1: Horizontal IDOR & Cross-Tenant Data Isolation (Real Two-Tenant Verification)
      */
 
-    // TC073: Horizontal IDOR - Foreign Organization URL tampering is blocked/isolated
-    test('TC073: Horizontal IDOR - Foreign Organization URL tampering is blocked or isolated', async ({ page }) => {
-        // Step 1: Start visibly on Dashboard and navigate to My Organization
+    // TC073: Direct URL tampering to a real foreign organization redirects strictly back to own organization
+    test('TC073: Horizontal IDOR - Navigating to real foreign organization URL redirects to own organization', async ({ page }) => {
         await dashboardPage.navigateToDashboard();
         await dashboardPage.clickOrganizations();
-        await expect(page).toHaveURL(/\/organizations\/[a-f0-9-]+/i, { timeout: 15000 });
-        await page.waitForTimeout(1500);
+        await expect(page).toHaveURL(new RegExp(`/organizations/${tenantA.orgId}$`, 'i'), { timeout: 15000 });
 
-        // Step 2: Tamper URL by attempting direct navigation to foreign organization ID
-        console.log(`[TC073] Tampering URL to foreign tenant: /organizations/${FOREIGN_TENANT_ID}`);
-        await page.goto(`/organizations/${FOREIGN_TENANT_ID}`, { waitUntil: 'domcontentloaded' });
-        await page.waitForTimeout(2500);
+        // Attempt direct navigation to Tenant B's real organization URL
+        await page.goto(`/organizations/${tenantB.orgId}`, { waitUntil: 'domcontentloaded' });
 
-        // Step 3: Verify the platform safely isolates data (redirects or prevents foreign data exposure)
-        const currentUrl = page.url();
-        const pageContent = await page.textContent('body');
-        console.log(`[TC073] Resolved URL after tampering: ${currentUrl}`);
+        // Strict single outcome: app must redirect back to Tenant A's own organization URL
+        await expect(page).toHaveURL(new RegExp(`/organizations/${tenantA.orgId}$`, 'i'), { timeout: 15000 });
+        await expect(page.getByRole('heading', { name: tenantA.orgName, level: 1 })).toBeVisible({ timeout: 15000 });
 
-        const isBlockedOrHandled =
-            currentUrl.includes('/login') ||
-            !currentUrl.includes(FOREIGN_TENANT_ID) ||
-            pageContent.includes('not found') ||
-            pageContent.includes('Not Found') ||
-            pageContent.includes('Access Denied') ||
-            pageContent.includes('Unauthorized') ||
-            pageContent.includes('No data found') ||
-            pageContent.includes('404') ||
-            pageContent.includes('Dashboard');
-
-        expect(isBlockedOrHandled).toBeTruthy();
-        await page.waitForTimeout(2000);
+        // Confirm zero leakage of Tenant B's organization name in page content
+        await expect(page.locator('main').last()).not.toContainText(tenantB.orgName);
     });
 
-    // TC074: Horizontal IDOR - Cross-Tenant API & UI data access isolation
-    test('TC074: Horizontal IDOR - Cross-Tenant API data access isolation enforces scoping', async ({ page }) => {
-        // Step 1: Visibly navigate to Cases in Chromium
-        await page.goto('/cases', { waitUntil: 'domcontentloaded' });
-        await expect(casesPage.heading).toBeVisible({ timeout: 15000 });
-        await page.waitForTimeout(1500);
+    // TC074: Authenticated cross-tenant Cases API & Case Details UI return strict 403 Forbidden
+    test('TC074: Horizontal IDOR - Cross-tenant Cases API and Case Details UI return 403 Forbidden', async ({ page }) => {
+        const tenantAHeaders = { Authorization: tenantA.authHeader };
 
-        // Step 2: Verify active cases table is rendered
-        await expect.poll(async () => await casesPage.caseRows.count(), { timeout: 15000 }).toBeGreaterThan(0);
-        await page.waitForTimeout(1500);
-
-        // Step 3: Perform API call with tampered foreign organizationId
-        const response = await page.request.get(`${API_BASE}/api/v1/cases`, {
-            params: {
-                organizationId: FOREIGN_TENANT_ID,
-                page: 1,
-                limit: 10
-            }
+        // Step 1: Prove Tenant A's Bearer token is genuinely valid on its own organization (200 OK)
+        const ownCasesRes = await page.request.get(`${tenantA.apiOrigin}/api/v1/cases`, {
+            headers: tenantAHeaders,
+            params: { orgId: tenantA.orgId, page: 1, limit: 5 }
         });
-        console.log(`[TC074] Tampered Tenant API status: ${response.status()}`);
+        expect(ownCasesRes.status(), 'Sanity check: Tenant A must be authorized to read its own cases').toBe(200);
 
-        if (response.status() === 200) {
-            const body = await response.json();
-            const cases = body.data?.cases || body.data?.items || body.data || [];
-            console.log(`[TC074] Cases returned: ${cases.length}`);
-            for (const c of cases) {
-                if (c.organizationId) {
-                    expect(c.organizationId).not.toBe(FOREIGN_TENANT_ID);
-                }
-            }
-        } else {
-            expect([400, 401, 403, 404]).toContain(response.status());
-        }
+        // Step 2: Query Tenant B's real cases list using Tenant A's valid Bearer token -> strict 403
+        const foreignListRes = await page.request.get(`${tenantA.apiOrigin}/api/v1/cases`, {
+            headers: tenantAHeaders,
+            params: { orgId: tenantB.orgId, page: 1, limit: 10 }
+        });
+        expect(foreignListRes.status()).toBe(403);
+        const foreignListBody = await foreignListRes.json();
+        expect(foreignListBody.data).toBeNull();
+        expect(foreignListBody.errors).toContain('Insufficient permissions.');
 
-        // Visibly demonstrate tenant-scoped filtering on screen
-        await casesPage.search('Case');
-        await page.waitForTimeout(2000);
+        // Step 3: Query Tenant B's real Case ID directly via API -> strict 403
+        const foreignCaseRes = await page.request.get(`${tenantA.apiOrigin}/api/v1/cases/${tenantB.sampleCase.id}`, {
+            headers: tenantAHeaders
+        });
+        expect(foreignCaseRes.status()).toBe(403);
+        const foreignCaseBody = await foreignCaseRes.json();
+        expect(foreignCaseBody.data).toBeNull();
+        expect(foreignCaseBody.errors).toContain('Insufficient permissions.');
+
+        // Step 4: Navigate Tenant A's browser directly to Tenant B's real Case Details URL -> 403 + Access Denied UI
+        const apiDenyPromise = page.waitForResponse(
+            res => res.url().includes(`/api/v1/cases/${tenantB.sampleCase.id}`) && res.request().method() === 'GET',
+            { timeout: 15000 }
+        );
+        await page.goto(`/cases/${tenantB.sampleCase.id}`, { waitUntil: 'domcontentloaded' });
+        const apiDenyRes = await apiDenyPromise;
+        expect(apiDenyRes.status()).toBe(403);
+
+        await expect(page.getByText('Access Denied', { exact: true })).toBeVisible({ timeout: 15000 });
+        await expect(page.getByText('You can only view cases assigned to you.', { exact: true })).toBeVisible();
+        await expect(page.locator('main').last()).not.toContainText(tenantB.sampleCase.name);
     });
 
     /**
-     * ATTACK SURFACE 2: Privilege Escalation & Scoped Role-Permission Enforcement
+     * ATTACK SURFACE 2: Vertical Privilege Escalation & Role-Permission Enforcement
      */
 
-    // TC075: Privilege Escalation - Direct navigation to restricted administrative routes
-    test('TC075: Privilege Escalation - Direct navigation to restricted admin routes is guarded', async ({ page }) => {
-        const restrictedRoutes = [
-            '/system-admin',
-            '/admin/system-settings',
-            '/super-admin'
+    // TC075: Direct navigation by Org Admin to real SuperAdmin-only routes redirects strictly to Dashboard
+    test('TC075: Privilege Escalation - Org Admin navigating directly to real SuperAdmin routes redirects to Dashboard', async ({ page }) => {
+        const superAdminOnlyRoutes = [
+            '/platform-settings',
+            '/gateway'
         ];
 
-        for (const route of restrictedRoutes) {
-            console.log(`[TC075] Testing direct navigation to restricted route: ${route}`);
+        for (const route of superAdminOnlyRoutes) {
             await page.goto(route, { waitUntil: 'domcontentloaded' });
-            await page.waitForTimeout(2000);
 
-            const url = page.url();
-            const body = await page.textContent('body');
-            console.log(`[TC075] Route ${route} resolved to: ${url}`);
-
-            const isProtected =
-                !url.endsWith(route) ||
-                body.includes('404') ||
-                body.includes('Not Found') ||
-                body.includes('Access Denied') ||
-                body.includes('Unauthorized') ||
-                url.includes('/login');
-
-            expect(isProtected).toBeTruthy();
+            // Strict single outcome: route guard must redirect Org Admin back to Dashboard root '/'
+            await expect(page, `Org Admin must be redirected from SuperAdmin route ${route} to /`).toHaveURL(/\/$/, { timeout: 15000 });
+            await expect(dashboardPage.dashboardHeading).toBeVisible({ timeout: 15000 });
         }
-        await page.waitForTimeout(1500);
     });
 
-    // TC076: RBAC Enforcement - System Role integrity and client role constraints
-    test('TC076: RBAC Enforcement - Verify System Roles integrity and client role constraints', async ({ page }) => {
-        // Step 1: Visibly navigate to My Organization
+    // TC076: Organization Roles & Permissions table displays all 5 standard system roles and Create Role modal works
+    test('TC076: RBAC UI Verification - System roles are rendered and Create Role modal opens and closes cleanly', async ({ page }) => {
         await dashboardPage.navigateToDashboard();
         await dashboardPage.clickOrganizations();
-        await expect(page).toHaveURL(/\/organizations\/[a-f0-9-]+/i, { timeout: 15000 });
-        await page.waitForTimeout(1500);
+        await expect(page).toHaveURL(new RegExp(`/organizations/${tenantA.orgId}$`, 'i'), { timeout: 15000 });
 
-        // Step 2: Open Roles & Permissions tab visibly
         await orgsPage.openRolesAndPermissions();
         const rolesTable = page.locator('table tbody');
         await expect(rolesTable).toBeVisible({ timeout: 15000 });
-        await expect(page.getByText(/Loading roles/i)).not.toBeVisible({ timeout: 15000 }).catch(() => { });
-        await page.waitForTimeout(1000);
+        await expect(page.getByText(/Loading roles/i)).toBeHidden({ timeout: 15000 });
 
-        // Step 3: Visibly verify standard system roles from matrix
         const expectedRoles = ['Admin', 'Manager', 'Member', 'Reporter', 'Billing Admin'];
         for (const role of expectedRoles) {
-            const roleCell = rolesTable.getByText(new RegExp(role, 'i')).first();
-            await expect(roleCell).toBeVisible({ timeout: 15000 });
+            const roleButton = rolesTable.getByRole('button', { name: new RegExp(`^${tenantA.orgName}\\s+${role}$`, 'i') }).first();
+            await expect(roleButton).toBeVisible({ timeout: 15000 });
         }
-        await page.waitForTimeout(1000);
 
-        // Step 4: Visibly open Create Role modal
         await orgsPage.openCreateRoleModal();
-
-        // Step 5: Visibly inspect Create Role modal elements
         await expect(orgsPage.dialog.getByText(/Create Role/i).first()).toBeVisible();
-        await page.waitForTimeout(1000);
-
-        // Visibly enter sample role name
         await orgsPage.inputRoleName.fill('Security Auditor');
-        await page.waitForTimeout(1500);
+        await expect(orgsPage.inputRoleName).toHaveValue('Security Auditor');
 
-        // Close modal cleanly via Close button
-        const closeBtn = orgsPage.dialog.getByRole('button', { name: /Close|Cancel/i }).first();
-        if (await closeBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-            await closeBtn.click();
-        } else {
-            await page.keyboard.press('Escape');
-        }
-        await expect(orgsPage.dialog).not.toBeVisible({ timeout: 5000 });
-        await page.waitForTimeout(1500);
+        await orgsPage.dialog.getByRole('button', { name: /Close|Cancel/i }).first().click();
+        await expect(orgsPage.dialog).toBeHidden({ timeout: 10000 });
     });
 
-    // TC077: RBAC Enforcement - Audit Log API access control validation
-    test('TC077: RBAC Enforcement - Audit Log API rejects unauthenticated requests', async ({ page, playwright }) => {
-        // Step 1: Visibly navigate to Dashboard and click Audit Log
+    // TC077: Audit Log API strictly rejects unauthenticated requests with HTTP 401
+    test('TC077: Authentication Enforcement - Audit Log API strictly rejects unauthenticated requests with 401', async ({ page, playwright }) => {
         await page.goto('/', { waitUntil: 'domcontentloaded' });
         await dashboardPage.clickAuditLog();
-        await page.waitForTimeout(2500);
 
-        // Step 2: Visibly confirm Audit Log table renders for authenticated Admin
-        const auditHeading = page.getByRole('heading', { name: /Audit Log/i }).or(page.getByText(/Audit Log/i)).first();
-        await expect(auditHeading).toBeVisible({ timeout: 10000 });
-        await page.waitForTimeout(2000);
+        const auditHeading = page.getByRole('heading', { name: /Audit Log/i }).first();
+        await expect(auditHeading).toBeVisible({ timeout: 15000 });
 
-        // Step 3: Verify unauthenticated API call is rejected with HTTP 401
         const unauthContext = await playwright.request.newContext({
             storageState: { cookies: [], origins: [] }
         });
-        const auditResponse = await unauthContext.get(`${API_BASE}/api/v1/admin/audit-log`);
-        console.log(`[TC077] Unauthenticated Audit Log API status: ${auditResponse.status()}`);
-        expect([401, 403]).toContain(auditResponse.status());
-        await unauthContext.dispose();
-
-        await page.waitForTimeout(1500);
+        try {
+            const auditResponse = await unauthContext.get(`${tenantA.apiOrigin}/api/v1/admin/audit-log`);
+            expect(auditResponse.status()).toBe(401);
+        } finally {
+            await unauthContext.dispose();
+        }
     });
 
-    // TC078: Functional Access Control - Case deletion API requires valid authorization
-    test('TC078: Functional Access Control - Case deletion API requires valid authorization', async ({ page, playwright }) => {
-        // Step 1: Visibly navigate to Cases page in Chromium
-        await page.goto('/cases', { waitUntil: 'domcontentloaded' });
-        await expect(casesPage.heading).toBeVisible({ timeout: 15000 });
-        await page.waitForTimeout(2000);
-
-        // Step 2: Scroll to first case row and visibly inspect
-        const firstRow = casesPage.caseRows.first();
-        if (await firstRow.isVisible({ timeout: 5000 }).catch(() => false)) {
-            await firstRow.scrollIntoViewIfNeeded();
-            await page.waitForTimeout(1500);
-        }
-
-        // Step 3: Validate unauthenticated case deletion is rejected by backend
+    // TC078: Unauthenticated DELETE on a real Case ID strictly returns HTTP 401 and preserves the case
+    test('TC078: Functional Access Control - Unauthenticated Case deletion on real Case ID returns strict 401', async ({ playwright }) => {
         const unauthContext = await playwright.request.newContext({
             storageState: { cookies: [], origins: [] }
         });
-        const deleteResponse = await unauthContext.delete(`${API_BASE}/api/v1/cases/00000000-0000-0000-0000-000000000000`);
-        console.log(`[TC078] Unauthenticated Case Delete API status: ${deleteResponse.status()}`);
-        expect([401, 403, 404, 405]).toContain(deleteResponse.status());
-        await unauthContext.dispose();
+        try {
+            const deleteResponse = await unauthContext.delete(
+                `${tenantA.apiOrigin}/api/v1/cases/${tenantB.sampleCase.id}`
+            );
+            // Strict single outcome: must reject at authentication layer (401), never 404/405/200
+            expect(deleteResponse.status()).toBe(401);
+        } finally {
+            await unauthContext.dispose();
+        }
 
-        await page.waitForTimeout(1500);
+        // Confirm the targeted case still exists for its rightful owner (Tenant B) using Tenant B's own context
+        const ownerContext = await playwright.request.newContext({
+            storageState: AUTH_TENANT_B
+        });
+        try {
+            const verifyOwnerRes = await ownerContext.get(
+                `${tenantB.apiOrigin}/api/v1/cases/${tenantB.sampleCase.id}`,
+                { headers: { Authorization: tenantB.authHeader } }
+            );
+            expect(verifyOwnerRes.status()).toBe(200);
+        } finally {
+            await ownerContext.dispose();
+        }
     });
 
     /**
-     * ATTACK SURFACE 3: Mid-Session Role Revocation & Deactivation (Session Invalidation)
+     * ATTACK SURFACE 3: Token Tampering & Unauthenticated Access Protection
      */
 
-    // TC079: Session Invalidation - Tampered authorization token is immediately rejected with 401
-    test('TC079: Session Invalidation - Tampered authorization token is immediately rejected with 401', async ({ page, playwright }) => {
-        // Step 1: Visibly start on Dashboard
-        await page.goto('/', { waitUntil: 'domcontentloaded' });
-        await expect(dashboardPage.dashboardHeading).toBeVisible({ timeout: 15000 });
-        await page.waitForTimeout(2000);
-
-        // Step 2: Test backend rejection of tampered authorization token
+    // TC079: Forged authorization cookie is strictly rejected with HTTP 401
+    test('TC079: Session Invalidation - Tampered authorization token is strictly rejected with 401', async ({ playwright }) => {
         const tamperedContext = await playwright.request.newContext({
             storageState: {
                 cookies: [{
                     name: 'stenoone_auth',
                     value: 'tampered.invalid.jwt.token',
-                    domain: 'stenoonedev.azurewebsites.net',
+                    domain: new URL(tenantA.apiOrigin).hostname,
                     path: '/',
                     expires: 1893456000,
                     httpOnly: true,
@@ -251,40 +218,30 @@ test.describe('Module 15: RBAC & Security Access Control (TC073 - TC080)', () =>
                 origins: []
             }
         });
-
-        const res = await tamperedContext.get(`${API_BASE}/api/v1/cases`);
-        console.log(`[TC079] Tampered Token Cases API status: ${res.status()}`);
-        expect(res.status()).toBe(401);
-        await tamperedContext.dispose();
-
-        // Visibly demonstrate session state
-        await page.waitForTimeout(2000);
+        try {
+            const res = await tamperedContext.get(`${tenantA.apiOrigin}/api/v1/cases`);
+            expect(res.status()).toBe(401);
+        } finally {
+            await tamperedContext.dispose();
+        }
     });
 
-    // TC080: Mid-Session Deactivation - Session invalidation forces redirection to login
-    test('TC080: Mid-Session Deactivation - Session invalidation forces redirection to login', async ({ browser }) => {
-        // Step 1: Open fresh browser page with NO session cookies (simulating deactivation)
+    // TC080: Unauthenticated browser session visiting protected route redirects strictly to /login with login form
+    test('TC080: Unauthenticated Access Guard - Missing session redirects to /login and renders login form', async ({ browser }) => {
         const unauthBrowserContext = await browser.newContext({
             storageState: { cookies: [], origins: [] }
         });
         const unauthPage = await unauthBrowserContext.newPage();
 
-        // Step 2: Visibly navigate to protected dashboard route
-        console.log('[TC080] Navigating to protected route with invalid/revoked session...');
-        await unauthPage.goto('/', { waitUntil: 'domcontentloaded' });
-        await unauthPage.waitForTimeout(3500);
+        try {
+            await unauthPage.goto('/', { waitUntil: 'domcontentloaded' });
 
-        // Step 3: Visibly verify redirected to login page and login form is rendered
-        const redirectedUrl = unauthPage.url();
-        console.log(`[TC080] Unauthenticated access redirected to: ${redirectedUrl}`);
-        expect(redirectedUrl).toMatch(/\/login|\/auth/i);
-
-        const emailInput = unauthPage.locator('input[type="email"], input[name="email"]').first();
-        if (await emailInput.isVisible({ timeout: 5000 }).catch(() => false)) {
-            await expect(emailInput).toBeVisible();
+            // Strict single outcome: must redirect to /login and display functional email input + Sign In button
+            await expect(unauthPage).toHaveURL(/\/login(?:[/?#]|$)/i, { timeout: 15000 });
+            await expect(unauthPage.locator('input[type="email"], input[name="email"]').first()).toBeVisible({ timeout: 10000 });
+            await expect(unauthPage.getByRole('button', { name: /Sign In|Log in/i }).first()).toBeVisible({ timeout: 10000 });
+        } finally {
+            await unauthBrowserContext.close();
         }
-
-        await unauthPage.waitForTimeout(2500);
-        await unauthBrowserContext.close();
     });
 });

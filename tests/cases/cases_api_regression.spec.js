@@ -2,6 +2,7 @@ const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
 const LoginPage = require('../../pages/Login');
+const { resolveTenantContext } = require('../../helpers/tenantContext');
 const CasesPage = require('../../pages/Cases');
 
 test.describe.configure({ mode: 'serial' });
@@ -270,23 +271,20 @@ test.describe('Cases Module – End-to-End API Business Flow & Data Validation',
         }
     });
 
-    test('CASE-API-007: Security – Horizontal IDOR foreign tenant isolation', async () => {
-        const foreignTenantId = '11111111-2222-3333-4444-555555555555';
+    test('CASE-API-007: Security – Horizontal IDOR foreign tenant isolation (real second org)', async ({ browser }) => {
+        // Resolve the real second organization (orgadmin / TestOrgDemo) instead of a placeholder UUID
+        const foreignAuthPath = path.join(__dirname, '..', '..', '.auth', 'orgadmin.json');
+        const foreignTenant = await resolveTenantContext(browser, foreignAuthPath);
+        expect(foreignTenant.orgId, 'Foreign tenant must be a distinct real organization').not.toBe(orgId);
+
         const url = new URL(`${apiOrigin}/api/v1/cases`);
-        url.searchParams.set('orgId', foreignTenantId);
+        url.searchParams.set('orgId', foreignTenant.orgId);
 
         const response = await page.request.get(url.toString(), { headers: authHeaders });
-        if (response.status() === 200) {
-            const body = await response.json();
-            const cases = body.data?.items || body.data?.cases || [];
-            for (const c of cases) {
-                if (c.orgId) {
-                    expect(c.orgId).not.toBe(foreignTenantId);
-                }
-            }
-        } else {
-            expect([400, 401, 403, 404]).toContain(response.status());
-        }
+        expect(response.status()).toBe(403);
+        const body = await response.json();
+        expect(body.data).toBeNull();
+        expect(body.errors).toContain('Insufficient permissions.');
     });
 
     // =========================================================================

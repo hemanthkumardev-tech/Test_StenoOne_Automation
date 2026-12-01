@@ -16,6 +16,7 @@
     "test:sync:ui": "playwright test tests/sync_editor_ui.spec.js --workers=1",
     "test:sync:send": "playwright test tests/sync_send_to_e2e.spec.js --workers=1",
     "test:sync:workflows": "playwright test tests/sync_workflows_e2e.spec.js --workers=1",
+    "test:rbac": "playwright test tests/15_rbac_and_security.spec.js tests/16_matrix_rbac_multi_role.spec.js --workers=1",
     "test:ci": "playwright test tests/publish/ --no-deps --workers=1",
     "test:all": "playwright test --workers=1",
     "report:show": "playwright show-report"
