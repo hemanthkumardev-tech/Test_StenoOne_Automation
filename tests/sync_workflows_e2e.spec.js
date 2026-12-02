@@ -1,11 +1,11 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
-const LoginPage = require('../pages/Login');
 const CasesPage = require('../pages/Cases');
 const JobsPage = require('../pages/Jobs');
 const SyncGeneratorPage = require('../pages/SyncGenerator');
 const { captureStepProof } = require('../helpers/evidenceCapture');
+const { createAuthenticatedContext, ensureAuthenticated } = require('../helpers/authHelper');
 
 test.describe.configure({ mode: 'serial' });
 
@@ -14,7 +14,6 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
     let context;
     /** @type {import('@playwright/test').Page} */
     let page;
-    let loginPage;
     let casesPage;
     let jobsPage;
     let syncPage;
@@ -26,39 +25,8 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
     const mediaSullivan2 = path.join(testAssetsDir, 'media', 'Sullivan2.mp4');
     const mediaEberline = path.join(testAssetsDir, 'media', 'eberline.mpg');
 
-    // Helper: auto-login / session refresh
-    async function ensureAuthenticated() {
-        const authPath = path.join(__dirname, '..', '.auth', 'sync_admin.json');
-        await page.goto('https://dev.steno.one/cases', { waitUntil: 'domcontentloaded', timeout: 35000 });
-        await page.waitForTimeout(2000);
-
-        if (page.url().includes('/login')) {
-            console.log('[AUTH] Session expired, logging in as sync admin...');
-            const email = (process.env.SYNC_ADMIN_EMAIL || '').trim();
-            const password = (process.env.SYNC_ADMIN_PASSWORD || '').trim();
-            if (!email || !password) {
-                throw new Error('SYNC_ADMIN_EMAIL or SYNC_ADMIN_PASSWORD missing in .env');
-            }
-            await loginPage.navigateToLoginPage();
-            await loginPage.enterEmail(email);
-            await loginPage.enterPassword(password);
-            await loginPage.clickSignIn();
-            await page.waitForURL(url => !url.pathname.includes('/login'), { timeout: 20000 });
-            await context.storageState({ path: authPath });
-        }
-        expect(page.url()).not.toContain('/login');
-    }
-
     test.beforeAll(async ({ browser }) => {
-        const authPath = path.join(__dirname, '..', '.auth', 'sync_admin.json');
-        if (fs.existsSync(authPath)) {
-            context = await browser.newContext({ storageState: authPath });
-        } else {
-            context = await browser.newContext();
-        }
-
-        page = await context.newPage();
-        loginPage = new LoginPage(page);
+        ({ context, page } = await createAuthenticatedContext(browser));
         casesPage = new CasesPage(page);
         jobsPage = new JobsPage(page);
         syncPage = new SyncGeneratorPage(page);
@@ -69,7 +37,7 @@ test.describe('Sync Generator – End-to-End Scenarios (MP4 and MPG Workflows)',
         expect(fs.existsSync(mediaSullivan2), `Sullivan2.mp4 must exist at ${mediaSullivan2}`).toBeTruthy();
         expect(fs.existsSync(mediaEberline), `eberline.mpg must exist at ${mediaEberline}`).toBeTruthy();
 
-        await ensureAuthenticated();
+        await ensureAuthenticated(page, context, { allowStenoFallback: false });
     });
 
     test.afterAll(async () => {

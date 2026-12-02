@@ -1,9 +1,7 @@
 const { test, expect } = require('@playwright/test');
-const fs = require('fs');
-const path = require('path');
-const LoginPage = require('../../pages/Login');
 const DashboardPage = require('../../pages/Dashboard');
 const CasesPage = require('../../pages/Cases');
+const { createAuthenticatedContext, ensureAuthenticated } = require('../../helpers/authHelper');
 
 test.describe.configure({ mode: 'serial' });
 
@@ -24,48 +22,20 @@ test.describe('Cases Module – End-to-End UI Business Flow & Regression', () =>
     const openCaseNumber = `CN-OPEN-${stamp}`;
     const productMatcher = /^Publish/;
 
-    async function ensureAuthenticated() {
-        const authPath = path.join(__dirname, '..', '..', '.auth', 'sync_admin.json');
-        await page.goto(`${baseUrl}/cases`, { waitUntil: 'domcontentloaded', timeout: 35000 });
-        await page.waitForTimeout(1500);
-        console.log(`[ENSURE AUTH] URL after navigating to /cases: ${page.url()}`);
-
-        if (page.url().includes('/login') || (await page.getByText('No Role Assigned').isVisible().catch(() => false))) {
-            console.log('[AUTH] Session not active or has no role, logging in as sync admin...');
-            const email = (process.env.SYNC_ADMIN_EMAIL || process.env.ORGANIZATIONADMIN_EMAIL || process.env.STENO_EMAIL || '').trim();
-            const password = (process.env.SYNC_ADMIN_PASSWORD || process.env.ORGANIZATIONADMIN_PASSWORD || process.env.STENO_PASSWORD || '').trim();
-            if (!email || !password) {
-                throw new Error('SYNC_ADMIN_EMAIL (or ORGANIZATIONADMIN_EMAIL) and password missing in environment');
-            }
-            const loginPage = new LoginPage(page);
-            await loginPage.navigateToLoginPage();
-            await loginPage.login(email, password);
-            await page.waitForURL(url => !url.pathname.includes('/login'), { timeout: 25000 });
-            await context.storageState({ path: authPath }).catch(() => {});
-            await page.goto(`${baseUrl}/cases`, { waitUntil: 'domcontentloaded', timeout: 35000 });
-        }
-        expect(page.url()).not.toContain('/login');
-    }
-
     test.beforeAll(async ({ browser }) => {
         test.setTimeout(90000);
 
-        const syncAuth = path.join(__dirname, '..', '..', '.auth', 'sync_admin.json');
-        const orgAuth = path.join(__dirname, '..', '..', '.auth', 'orgadmin.json');
-        const userAuth = path.join(__dirname, '..', '..', '.auth', 'user.json');
-        const authState = fs.existsSync(syncAuth) ? syncAuth : (fs.existsSync(orgAuth) ? orgAuth : (fs.existsSync(userAuth) ? userAuth : undefined));
-
-        const contextOptions = { viewport: { width: 1440, height: 900 } };
-        if (authState) {
-            contextOptions.storageState = authState;
-        }
-
-        context = await browser.newContext(contextOptions);
-        page = await context.newPage();
+        ({ context, page } = await createAuthenticatedContext(browser, {
+            viewport: { width: 1440, height: 900 },
+            allowFallback: true
+        }));
         dashboardPage = new DashboardPage(page);
         casesPage = new CasesPage(page);
 
-        await ensureAuthenticated();
+        await ensureAuthenticated(page, context, {
+            targetUrl: `${baseUrl}/cases`,
+            allowOrgAdminFallback: true
+        });
     });
 
     test.afterAll(async () => {

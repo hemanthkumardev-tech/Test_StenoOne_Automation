@@ -1,11 +1,11 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
-const LoginPage = require('../../pages/Login');
 const CasesPage = require('../../pages/Cases');
 const JobsPage = require('../../pages/Jobs');
 const PublishPage = require('../../pages/Publish');
 const { captureStepProof } = require('../../helpers/evidenceCapture');
+const { createAuthenticatedContext, ensureAuthenticated } = require('../../helpers/authHelper');
 
 test.describe.configure({ mode: 'serial' });
 
@@ -28,46 +28,15 @@ test.describe('Publish – Section 3: Exhibits Business Workflows', () => {
     const targetCaseName = 'Case_PW_1545';
     let dynamicJobName = '';
 
-    async function ensureAuthenticated() {
-        const authPath = path.join(__dirname, '..', '..', '.auth', 'sync_admin.json');
-        const baseUrl = (process.env.BASE_URL || 'https://dev.steno.one').replace(/\/+$/, '');
-        await page.goto(`${baseUrl}/cases`, { waitUntil: 'domcontentloaded', timeout: 35000 });
-        await page.waitForTimeout(2000);
-
-        if (page.url().includes('/login')) {
-            console.log('[AUTH] Session expired, logging in as sync admin...');
-            const email = (process.env.SYNC_ADMIN_EMAIL || process.env.STENO_EMAIL || '').trim();
-            const password = (process.env.SYNC_ADMIN_PASSWORD || process.env.STENO_PASSWORD || '').trim();
-            if (!email || !password) {
-                throw new Error('SYNC_ADMIN_EMAIL (or STENO_EMAIL) and SYNC_ADMIN_PASSWORD (or STENO_PASSWORD) missing in environment variables');
-            }
-            const loginPage = new LoginPage(page);
-            await loginPage.navigateToLoginPage();
-            await loginPage.enterEmail(email);
-            await loginPage.enterPassword(password);
-            await loginPage.clickSignIn();
-            await page.waitForURL(url => !url.pathname.includes('/login'), { timeout: 25000 });
-            await context.storageState({ path: authPath });
-        }
-        expect(page.url()).not.toContain('/login');
-    }
-
     test.beforeAll(async ({ browser }) => {
         test.setTimeout(120000);
-        const authPath = path.join(__dirname, '..', '..', '.auth', 'sync_admin.json');
-        if (fs.existsSync(authPath)) {
-            context = await browser.newContext({ storageState: authPath });
-        } else {
-            context = await browser.newContext();
-        }
-
-        page = await context.newPage();
+        ({ context, page } = await createAuthenticatedContext(browser));
         casesPage = new CasesPage(page);
         jobsPage = new JobsPage(page);
         publishPage = new PublishPage(page);
 
         // 1. Authenticate and enter Cases
-        await ensureAuthenticated();
+        await ensureAuthenticated(page, context);
 
         // 2. Open dedicated test Case
         const caseSearch = casesPage.searchInput;

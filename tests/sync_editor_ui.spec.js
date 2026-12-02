@@ -1,10 +1,8 @@
 const { test, expect } = require('@playwright/test');
-const fs = require('fs');
-const path = require('path');
-const LoginPage = require('../pages/Login');
 const JobsPage = require('../pages/Jobs');
 const SyncGeneratorPage = require('../pages/SyncGenerator');
 const { captureStepProof } = require('../helpers/evidenceCapture');
+const { createAuthenticatedContext, ensureAuthenticated } = require('../helpers/authHelper');
 
 test.describe.configure({ mode: 'serial' });
 
@@ -18,48 +16,15 @@ test.describe('Sync Generator - UI Component & Player Regression Flow', () => {
 
     const targetJobUrl = 'https://dev.steno.one/jobs/dd14d82d-0e78-4b22-8806-dc6ffd6198de';
 
-    async function ensureAuthenticated() {
-        const authPath = path.join(__dirname, '..', '.auth', 'sync_admin.json');
-        try {
-            await page.goto(targetJobUrl, { waitUntil: 'commit', timeout: 40000 });
-            await page.waitForLoadState('domcontentloaded', { timeout: 30000 }).catch(() => {});
-        } catch {
-            await page.goto(targetJobUrl, { timeout: 60000 }).catch(() => {});
-        }
-        await page.waitForTimeout(2000);
-
-        if (page.url().includes('/login')) {
-            console.log('[AUTH] Session expired, logging in as sync admin...');
-            const email = (process.env.SYNC_ADMIN_EMAIL || '').trim();
-            const password = (process.env.SYNC_ADMIN_PASSWORD || '').trim();
-            if (!email || !password) {
-                throw new Error('SYNC_ADMIN_EMAIL or SYNC_ADMIN_PASSWORD missing in .env');
-            }
-            const loginPage = new LoginPage(page);
-            await loginPage.navigateToLoginPage();
-            await loginPage.enterEmail(email);
-            await loginPage.enterPassword(password);
-            await loginPage.clickSignIn();
-            await page.waitForURL(url => !url.pathname.includes('/login'), { timeout: 30000 });
-            await context.storageState({ path: authPath });
-            await page.goto(targetJobUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-        }
-        expect(page.url()).not.toContain('/login');
-    }
-
     test.beforeAll(async ({ browser }) => {
-        const authPath = path.join(__dirname, '..', '.auth', 'sync_admin.json');
-        if (fs.existsSync(authPath)) {
-            context = await browser.newContext({ storageState: authPath });
-        } else {
-            context = await browser.newContext();
-        }
-
-        page = await context.newPage();
+        ({ context, page } = await createAuthenticatedContext(browser));
         jobsPage = new JobsPage(page);
         syncPage = new SyncGeneratorPage(page);
 
-        await ensureAuthenticated();
+        await ensureAuthenticated(page, context, {
+            targetUrl: targetJobUrl,
+            allowStenoFallback: false
+        });
     });
 
     test.afterAll(async () => {
