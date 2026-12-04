@@ -71,25 +71,45 @@ async function ensureAuthenticated(page, context, options = {}) {
         allowStenoFallback = true
     } = options;
 
+    // Track the first backend API response so expired JWTs that return 401 after
+    // briefly rendering the SPA shell are caught deterministically (no fixed sleeps).
+    const firstApiResponsePromise = page.waitForResponse(
+        res => res.url().includes('/api/'),
+        { timeout: 15000 }
+    ).catch(() => null);
+
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
 
-    // Wait until the SPA either renders the authenticated shell, the login form, or a role error
+    // Wait until the SPA either renders the login form, a role error, or settles its initial API check
     const loginEmailInput = page.locator('input[type="email"], input[name="email"]').first();
     const appShellMarker = page.getByRole('button', { name: /Logout/i })
-        .or(page.getByRole('heading', { level: 1 }))
+        .or(page.getByRole('heading', { name: /^(Cases|Dashboard|Jobs|Organizations|My Products|Audit Log)/i }))
         .first();
     const noRoleBanner = page.getByText('No Role Assigned').first();
 
-    await Promise.race([
-        loginEmailInput.waitFor({ state: 'visible', timeout: 20000 }).catch(() => null),
-        appShellMarker.waitFor({ state: 'visible', timeout: 20000 }).catch(() => null),
-        noRoleBanner.waitFor({ state: 'visible', timeout: 20000 }).catch(() => null)
+    const initialOutcome = await Promise.race([
+        loginEmailInput.waitFor({ state: 'visible', timeout: 20000 }).then(() => ({ type: 'login' })).catch(() => null),
+        noRoleBanner.waitFor({ state: 'visible', timeout: 20000 }).then(() => ({ type: 'no_role' })).catch(() => null),
+        firstApiResponsePromise.then(res => (res ? { type: 'api', status: res.status() } : null))
     ]);
+
+    let apiUnauthorized = initialOutcome?.type === 'api' && initialOutcome.status === 401;
+    if (!apiUnauthorized && initialOutcome?.type !== 'login' && initialOutcome?.type !== 'no_role') {
+        // Wait for either the authenticated app shell or a late redirect to /login
+        await Promise.race([
+            appShellMarker.waitFor({ state: 'visible', timeout: 15000 }).catch(() => null),
+            loginEmailInput.waitFor({ state: 'visible', timeout: 15000 }).catch(() => null)
+        ]);
+        const settledApi = await firstApiResponsePromise;
+        if (settledApi && settledApi.status() === 401) {
+            apiUnauthorized = true;
+        }
+    }
 
     const onLoginPage = page.url().includes('/login') || (await loginEmailInput.isVisible().catch(() => false));
     const hasNoRole = await noRoleBanner.isVisible().catch(() => false);
 
-    if (onLoginPage || hasNoRole) {
+    if (onLoginPage || hasNoRole || apiUnauthorized) {
         console.log('[AUTH] Session expired or missing role, logging in as sync admin...');
         const email = (
             process.env.SYNC_ADMIN_EMAIL ||
@@ -120,8 +140,8 @@ async function ensureAuthenticated(page, context, options = {}) {
 
         if (page.url().replace(/\/+$/, '') !== targetUrl.replace(/\/+$/, '')) {
             await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-            await appShellMarker.waitFor({ state: 'visible', timeout: 20000 });
         }
+        await appShellMarker.waitFor({ state: 'visible', timeout: 20000 });
     }
 
     expect(page.url()).not.toContain('/login');

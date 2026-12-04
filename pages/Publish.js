@@ -85,8 +85,9 @@ class PublishPage {
         this.docketNumberInput = page.getByLabel(/Docket Number/i).or(page.locator('input[name="docketNumber"], input[placeholder*="Docket"]')).first();
         this.deponentInput = page.getByLabel(/Deponent/i).or(page.locator('input[name="deponent"], input[placeholder*="Deponent"]')).first();
         this.takenByInput = page.getByLabel(/Taken By/i).or(page.locator('input[name="takenBy"]')).first();
-        this.proceedingTypeCombobox = page.locator('div').filter({ hasText: /^Proceeding Type$/ }).locator('..').locator('button[role="combobox"]').first()
-            .or(page.locator('div:has-text("Proceeding Type") button[role="combobox"]')).first();
+        this.proceedingTypeCombobox = page.getByRole('combobox', { name: /Proceeding Type/i })
+            .or(page.locator('label, span, p, div').filter({ hasText: /^Proceeding Type$/i }).last().locator('..').locator('button[role="combobox"]'))
+            .first();
         this.confidentialityCombobox = page.getByRole('button', { name: /Select confidentiality|Non-Confidential|Confidential/i }).first()
             .or(page.locator('button:has-text("Select confidentiality")')).first();
         this.switch30b6 = page.locator('div').filter({ hasText: /30\(b\)\(6\)/ }).getByRole('switch').first()
@@ -319,7 +320,6 @@ class PublishPage {
             .first();
         await tab.waitFor({ state: 'visible', timeout: 30000 });
         await tab.click();
-        await this.page.waitForTimeout(600);
     }
 
     /**
@@ -332,7 +332,6 @@ class PublishPage {
             .first();
         await btn.waitFor({ state: 'visible', timeout: 15000 });
         await btn.click();
-        await this.page.waitForTimeout(400);
     }
 
     /**

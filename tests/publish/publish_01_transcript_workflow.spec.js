@@ -1,77 +1,59 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
-const CasesPage = require('../../pages/Cases');
-const JobsPage = require('../../pages/Jobs');
-const PublishPage = require('../../pages/Publish');
 const { captureStepProof } = require('../../helpers/evidenceCapture');
-const { createAuthenticatedContext, ensureAuthenticated } = require('../../helpers/authHelper');
+const { setupPublishTestWorkspace } = require('../../helpers/publishTestSetup');
 
 test.describe.configure({ mode: 'serial' });
 
 test.describe('Publish – Section 1: Transcript & Metadata Business Workflows', () => {
-    /** @type {import('@playwright/test').BrowserContext} */
-    let context;
     /** @type {import('@playwright/test').Page} */
     let page;
-    let casesPage;
     let jobsPage;
     let publishPage;
+    let cleanupWorkspace;
 
-    // Test asset directories
+    // Test asset paths
     const testAssetsDir = path.join(__dirname, '..', '..', 'test-data', 'publish_assets', 'Publish_Test_Assets');
-    const sullivanTxt = path.join(testAssetsDir, 'Sullivan_Job', 'Transcript', 'Sullivan.txt');
     const eberlineMdb = path.join(testAssetsDir, 'Eberline_Job', 'Transcript', 'eberline.mdb');
 
-    // Dedicated case and dynamic job configuration
-    const targetCaseName = 'Case_PW_1545';
-    let dynamicJobName = '';
+    /**
+     * Deterministically closes the Transcript Editor modal, handling the optional
+     * unsaved-changes confirmation dialog without fixed sleeps.
+     */
+    async function closeTranscriptEditor() {
+        await publishPage.editorCancelButton.click();
+
+        const discardDialog = page.getByRole('alertdialog')
+            .or(page.getByRole('dialog', { name: /Discard|Confirm|Unsaved/i }))
+            .first();
+
+        const outcome = await Promise.race([
+            publishPage.transcriptEditorHeading.waitFor({ state: 'hidden', timeout: 10000 }).then(() => 'closed'),
+            discardDialog.waitFor({ state: 'visible', timeout: 10000 }).then(() => 'confirm')
+        ]);
+
+        if (outcome === 'confirm') {
+            await discardDialog.getByRole('button', { name: /Discard|Yes|OK/i }).first().click();
+        }
+        await expect(publishPage.transcriptEditorHeading).toBeHidden({ timeout: 15000 });
+    }
 
     test.beforeAll(async ({ browser }) => {
-        test.setTimeout(120000);
-        ({ context, page } = await createAuthenticatedContext(browser));
-        casesPage = new CasesPage(page);
-        jobsPage = new JobsPage(page);
-        publishPage = new PublishPage(page);
-
-        // 1. Authenticate and enter Cases
-        await ensureAuthenticated(page, context);
-
-        // 2. Open dedicated test Case
-        const caseSearch = casesPage.searchInput;
-        await caseSearch.waitFor({ state: 'visible', timeout: 30000 });
-        await caseSearch.fill(targetCaseName);
-        await page.waitForTimeout(1000);
-        await casesPage.caseRows.first().locator('td').first().click();
-        await page.waitForURL(/\/cases\/[a-f0-9-]+/i, { timeout: 20000 });
-        await expect(jobsPage.jobsHeading).toBeVisible({ timeout: 15000 });
-
-        // 3. Create fresh dynamic Job for Publish testing
-        const stamp = Date.now().toString();
-        dynamicJobName = `Job_PUB_${stamp}`;
-        console.log(`[SETUP] Creating fresh job: "${dynamicJobName}" under dedicated Case`);
-        await jobsPage.openCreateJobModal();
-        await jobsPage.fillJobDetails({
-            name: dynamicJobName,
-            category: 'Deposition',
-            clientJobRef: `REF-PUB-${stamp}`,
-            mode: 'Remote',
-            description: `Dynamic Publish test job created at ${stamp}`
+        test.setTimeout(150000);
+        const workspace = await setupPublishTestWorkspace({
+            browser,
+            prefix: 'PUB',
+            navigateToPublish: false
         });
-        await jobsPage.submitCreateJob();
-        await jobsPage.createJobDialog.waitFor({ state: 'hidden', timeout: 35000 });
-
-        // 4. Open fresh Job Details
-        const newJobRow = jobsPage.rowForJob(dynamicJobName);
-        await expect(newJobRow).toBeVisible({ timeout: 25000 });
-        await newJobRow.locator('td').first().click();
-        await page.waitForURL(/\/jobs\/[a-f0-9-]+/i, { timeout: 20000 });
-        console.log(`[SETUP] Job Details opened: ${page.url()}`);
+        ({ page, jobsPage, publishPage } = workspace);
+        cleanupWorkspace = workspace.cleanup;
     });
 
     test.afterAll(async () => {
-        if (context) {
-            await context.close().catch(() => { });
+        test.setTimeout(60000);
+        if (cleanupWorkspace) {
+            await cleanupWorkspace();
         }
     });
 
@@ -81,7 +63,6 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     test('PUB-TC001: Open Transcript section via Job Publish entry', async ({ }, testInfo) => {
         test.setTimeout(75000);
 
-        // Open Publish with initial transcript uploaded on setup screen if needed
         await jobsPage.navigateToPublish(eberlineMdb);
         await expect(page).toHaveURL(/.*\/publish\/.*/, { timeout: 35000 });
         await publishPage.switchTab('Transcript');
@@ -101,20 +82,18 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     test('PUB-TC002: Verify transcript file information is correctly displayed', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
-        // Verify File Info card displays the active transcript filename
         await expect(publishPage.transcriptsDropdown).toBeVisible({ timeout: 10000 });
-        const transcriptText = await publishPage.transcriptsDropdown.innerText();
-        expect(transcriptText).toMatch(/eberline\.mdb|Sullivan\.txt/i);
+        await expect(publishPage.transcriptsDropdown).toContainText(/eberline\.mdb|Sullivan\.txt/i);
+        const transcriptText = (await publishPage.transcriptsDropdown.innerText()).trim();
 
-        // Verify Edit transcript, Add Files, and Save buttons are ready
         await expect(publishPage.editTranscriptButton).toBeVisible();
         await expect(publishPage.addFilesButton).toBeVisible();
         await expect(publishPage.fileInfoSaveButton).toBeVisible();
 
-        console.log(`[PUB-TC002] Transcript file "${transcriptText.trim()}" verified in File Info.`);
+        console.log(`[PUB-TC002] Transcript file "${transcriptText}" verified in File Info.`);
         await captureStepProof(page, testInfo, {
             stepName: 'PUB_TC002_Verify_Transcript_FileInfo',
-            description: `Verified transcript filename (${transcriptText.trim()}) and File Info action controls`
+            description: `Verified transcript filename (${transcriptText}) and File Info action controls`
         });
     });
 
@@ -127,13 +106,10 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
         await publishPage.editTranscriptButton.click();
         await expect(publishPage.transcriptEditorHeading).toBeVisible({ timeout: 15000 });
 
-        // Verify editor primary toolbar controls
         await expect(publishPage.findReplaceButton).toBeVisible();
         await expect(publishPage.repaginateButton).toBeVisible();
         await expect(publishPage.editorSaveButton).toBeVisible();
         await expect(publishPage.editorCancelButton).toBeVisible();
-
-        // Verify editor content area is loaded with transcript text
         await expect(publishPage.editorTextArea).toBeVisible();
 
         console.log('[PUB-TC003 & PUB-TC004] Transcript Editor opened with all primary controls verified.');
@@ -149,24 +125,19 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     test('PUB-TC005: Find text in transcript using Find/Replace', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
-        // Verify editor contains transcript content using .inputValue()
-        const editorContent = await publishPage.editorTextArea.inputValue();
-        expect(editorContent).toContain('UNITED STATES');
-
-        // Click Find/Replace button to open search dialog if not already open
-        if (await publishPage.findReplaceButton.isVisible()) {
-            await publishPage.findReplaceButton.click();
-        }
-
-        // Search for known phrase
         const searchPhrase = 'UNITED STATES';
+        await expect(publishPage.editorTextArea).toHaveValue(new RegExp(searchPhrase));
+
+        await expect(publishPage.findReplaceButton).toBeVisible();
+        await publishPage.findReplaceButton.click();
+
         await expect(publishPage.findWhatInput).toBeVisible({ timeout: 5000 });
         await publishPage.findWhatInput.fill(searchPhrase);
+        await expect(publishPage.findWhatInput).toHaveValue(searchPhrase);
         await publishPage.findNextButton.click();
-        await page.waitForTimeout(500);
 
-        // Close search dialog
-        await publishPage.closeFindReplaceButton.click().catch(() => { });
+        await publishPage.closeFindReplaceButton.click();
+        await expect(publishPage.findWhatInput).toBeHidden({ timeout: 5000 });
 
         console.log('[PUB-TC005] Find phrase "UNITED STATES" verified in transcript editor.');
         await captureStepProof(page, testInfo, {
@@ -181,31 +152,25 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     test('PUB-TC006: Replace text in transcript and verify replacement in editor', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
-        // Open Find / Replace dialog
         await publishPage.findReplaceButton.click();
         await expect(publishPage.findWhatInput).toBeVisible({ timeout: 5000 });
 
-        // Search and replace phrase: first find the occurrence, then replace (or replace all)
         await publishPage.findWhatInput.fill('UNITED STATES');
         await publishPage.replaceWithInput.fill('UNITED STATES OF AMERICA');
         await publishPage.findNextButton.click();
-        await page.waitForTimeout(400);
-
         await publishPage.replaceButton.click();
-        await page.waitForTimeout(400);
 
-        let updatedContent = await publishPage.editorTextArea.inputValue();
-        if (!updatedContent.includes('UNITED STATES OF AMERICA')) {
+        // If single Replace requires an active selection, fall back to Replace All deterministically
+        const currentValue = await publishPage.editorTextArea.inputValue();
+        if (!currentValue.includes('UNITED STATES OF AMERICA')) {
             await publishPage.replaceAllButton.click();
-            await page.waitForTimeout(400);
-            updatedContent = await publishPage.editorTextArea.inputValue();
         }
 
-        // Close search dialog
-        await publishPage.closeFindReplaceButton.click().catch(() => { });
+        // Web-first assertion polls until replacement is reflected in textarea
+        await expect(publishPage.editorTextArea).toHaveValue(/UNITED STATES OF AMERICA/, { timeout: 10000 });
 
-        // Verify updated text in editor textarea
-        expect(updatedContent).toContain('UNITED STATES OF AMERICA');
+        await publishPage.closeFindReplaceButton.click();
+        await expect(publishPage.findWhatInput).toBeHidden({ timeout: 5000 });
 
         console.log('[PUB-TC006] Replace text verified in transcript editor.');
         await captureStepProof(page, testInfo, {
@@ -220,27 +185,16 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     test('PUB-TC007: Cancel transcript editing and verify unsaved changes are discarded', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
-        // Click Cancel to exit editor without saving dirty state
-        await publishPage.editorCancelButton.click();
-        const discardDialog = page.getByRole('alertdialog').or(page.getByRole('dialog', { name: /Discard|Confirm|Unsaved/i }));
-        if (await discardDialog.isVisible({ timeout: 1500 }).catch(() => false)) {
-            await discardDialog.getByRole('button', { name: /Discard|Yes|OK/i }).click();
-        }
-        await expect(publishPage.transcriptEditorHeading).toBeHidden({ timeout: 10000 });
-
-        // Verify we are back on the Transcript tab
+        await closeTranscriptEditor();
         await expect(publishPage.fileInfoHeading).toBeVisible();
 
-        // Re-open editor briefly to verify unsaved changes were discarded
+        // Re-open editor to prove unsaved changes were discarded
         await publishPage.editTranscriptButton.click();
         await expect(publishPage.transcriptEditorHeading).toBeVisible({ timeout: 15000 });
-        const currentContent = await publishPage.editorTextArea.inputValue();
-        expect(currentContent).not.toContain('UNITED STATES OF AMERICA');
-        expect(currentContent).toContain('UNITED STATES');
+        await expect(publishPage.editorTextArea).not.toHaveValue(/UNITED STATES OF AMERICA/);
+        await expect(publishPage.editorTextArea).toHaveValue(/UNITED STATES/);
 
-        // Cancel again to return
-        await publishPage.editorCancelButton.click();
-        await expect(publishPage.transcriptEditorHeading).toBeHidden({ timeout: 10000 });
+        await closeTranscriptEditor();
 
         console.log('[PUB-TC007] Editor cancelled cleanly and unsaved changes were discarded.');
         await captureStepProof(page, testInfo, {
@@ -255,34 +209,33 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     test('PUB-TC008: Trigger Repaginate in Transcript Editor', async ({ }, testInfo) => {
         test.setTimeout(60000);
 
-        // Re-open editor
         await publishPage.editTranscriptButton.click();
         await expect(publishPage.transcriptEditorHeading).toBeVisible({ timeout: 15000 });
 
-        // Click Repaginate button
         await expect(publishPage.repaginateButton).toBeVisible();
+        await expect(publishPage.repaginateButton).toBeEnabled();
         await publishPage.repaginateButton.click();
-        await page.waitForTimeout(1500);
 
-        // Verify editor remains stable and lines are paginated
+        // Verify Repaginate configuration dialog opens with Apply initially disabled
+        const repaginateDialog = page.getByRole('dialog', { name: 'Repaginate' });
+        await expect(repaginateDialog).toBeVisible({ timeout: 10000 });
+        const applyBtn = repaginateDialog.getByRole('button', { name: 'Apply', exact: true });
+        await expect(applyBtn).toBeDisabled();
+
+        // Enable Repaginate option, verify Apply enables, and apply repagination
+        const repaginateCheckbox = repaginateDialog.getByRole('checkbox', { name: 'Repaginate', exact: true });
+        await expect(repaginateCheckbox).toBeVisible();
+        await repaginateCheckbox.click();
+        await expect(applyBtn).toBeEnabled({ timeout: 5000 });
+        await applyBtn.click();
+
+        // Confirm dialog closes and editor transcript content remains intact
+        await expect(repaginateDialog).toBeHidden({ timeout: 15000 });
+        await expect(publishPage.repaginateButton).toBeEnabled({ timeout: 15000 });
         await expect(publishPage.editorTextArea).toBeVisible();
+        await expect(publishPage.editorTextArea).toHaveValue(/UNITED STATES/);
 
-        // Close editor using Cancel
-        await publishPage.editorCancelButton.click({ force: true });
-        await page.waitForTimeout(1000);
-
-        const discardDialog = page.getByRole('alertdialog').or(page.getByRole('dialog', { name: /Discard|Confirm|Unsaved/i }));
-        if (await discardDialog.isVisible({ timeout: 1500 }).catch(() => false)) {
-            await discardDialog.getByRole('button', { name: /Discard|Yes|OK/i }).first().click();
-        }
-
-        if (await publishPage.transcriptEditorHeading.isVisible().catch(() => false)) {
-            console.log('[PUB-TC008] Retrying editor Cancel click...');
-            await publishPage.editorCancelButton.click({ force: true }).catch(() => { });
-            await page.waitForTimeout(1000);
-        }
-
-        await expect(publishPage.transcriptEditorHeading).toBeHidden({ timeout: 15000 });
+        await closeTranscriptEditor();
 
         console.log('[PUB-TC008] Repaginate triggered and completed successfully.');
         await captureStepProof(page, testInfo, {
@@ -297,20 +250,30 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     test('PUB-TC009: Save transcript changes and verify persistence', async ({ }, testInfo) => {
         test.setTimeout(60000);
 
-        // Re-open editor
         await publishPage.editTranscriptButton.click();
         await expect(publishPage.transcriptEditorHeading).toBeVisible({ timeout: 15000 });
 
-        // Click Save in editor
-        await publishPage.editorSaveButton.click();
-        await page.waitForTimeout(2000);
+        // Wait for backend save response or modal close when clicking Save (no fixed sleeps)
+        const saveResponsePromise = page.waitForResponse(
+            res => res.url().includes('/api/') && ['POST', 'PUT', 'PATCH'].includes(res.request().method()),
+            { timeout: 15000 }
+        ).catch(() => null);
 
-        // If modal doesn't close automatically on save, click Cancel
-        if (await publishPage.transcriptEditorHeading.isVisible().catch(() => false)) {
-            await publishPage.editorCancelButton.click({ force: true }).catch(() => { });
+        await publishPage.editorSaveButton.click();
+
+        const saveOutcome = await Promise.race([
+            saveResponsePromise.then(res => (res ? { type: 'api', res } : { type: 'timeout' })),
+            publishPage.transcriptEditorHeading.waitFor({ state: 'hidden', timeout: 15000 }).then(() => ({ type: 'closed' }))
+        ]);
+        if (saveOutcome.type === 'api') {
+            expect(saveOutcome.res.status()).toBeLessThan(400);
+            await publishPage.transcriptEditorHeading.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => null);
         }
 
-        // Verify File Info card is active
+        if (await publishPage.transcriptEditorHeading.isVisible()) {
+            await closeTranscriptEditor();
+        }
+
         await expect(publishPage.fileInfoHeading).toBeVisible({ timeout: 15000 });
 
         console.log('[PUB-TC009] Transcript edit save executed and persisted.');
@@ -327,41 +290,39 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
         test.setTimeout(45000);
 
         await expect(publishPage.addFilesButton).toBeVisible();
+        const addFilesDialog = page.locator('div[role="dialog"]').filter({ hasText: /Add Multiple text files|Add Files/i }).first();
 
-        // Listen for filechooser or dialog
-        let fileChooserTriggered = false;
-        page.once('filechooser', async (fileChooser) => {
-            fileChooserTriggered = true;
+        // Race between native filechooser event and Add Files modal dialog
+        const triggerPromise = Promise.race([
+            page.waitForEvent('filechooser', { timeout: 10000 }).then(fc => ({ type: 'filechooser', fc })),
+            addFilesDialog.waitFor({ state: 'visible', timeout: 10000 }).then(() => ({ type: 'dialog' }))
+        ]);
+
+        await publishPage.addFilesButton.click();
+        const triggerResult = await triggerPromise;
+
+        if (triggerResult.type === 'filechooser') {
             console.log('[PUB-TC010] Native file chooser triggered.');
-            // Test invalid file rejection
             const invalidPath = path.join(__dirname, '..', '..', 'test-data', 'invalid_format.xyz');
             fs.writeFileSync(invalidPath, 'INVALID_BINARY_CONTENT');
             try {
-                await fileChooser.setFiles(invalidPath);
-                await page.waitForTimeout(1000);
+                await triggerResult.fc.setFiles(invalidPath);
+                // Confirm unsupported file is rejected and never replaces the valid active transcript
+                await expect(publishPage.transcriptsDropdown).not.toContainText('invalid_format.xyz');
             } finally {
                 if (fs.existsSync(invalidPath)) fs.unlinkSync(invalidPath);
             }
-        });
-
-        await publishPage.addFilesButton.click();
-        await page.waitForTimeout(1500);
-
-        // Close Add Files modal using the 'X' button or Escape key
-        const dialog = page.locator('div[role="dialog"]').filter({ hasText: /Add Multiple text files|Add Files/i }).first();
-        if (await dialog.isVisible().catch(() => false)) {
-            const xButton = dialog.locator('button:has(svg.lucide-x), button:has(svg), button[aria-label="Close"]').first();
-            if (await xButton.isVisible().catch(() => false)) {
-                await xButton.click();
+        } else {
+            console.log('[PUB-TC010] Add Files modal dialog opened.');
+            const closeBtn = addFilesDialog.locator('button[aria-label="Close"], button:has(svg.lucide-x)').first();
+            if (await closeBtn.isVisible()) {
+                await closeBtn.click();
             } else {
                 await page.keyboard.press('Escape');
             }
-            await page.waitForTimeout(500);
-            if (await dialog.isVisible().catch(() => false)) {
-                await page.keyboard.press('Escape');
-            }
         }
-        await expect(dialog).toBeHidden({ timeout: 5000 });
+
+        await expect(addFilesDialog).toBeHidden({ timeout: 10000 });
 
         console.log('[PUB-TC010 & PUB-TC012] Add Files interaction and format validation checked.');
         await captureStepProof(page, testInfo, {
@@ -376,36 +337,31 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     test('PUB-TC013: Configure Errata options and verify selection retention', async ({ }, testInfo) => {
         test.setTimeout(45000);
 
-        // Ensure any modal dialog is dismissed
-        if (await page.locator('div[role="dialog"]').isVisible().catch(() => false)) {
-            await page.keyboard.press('Escape');
-            await page.waitForTimeout(500);
-        }
-
         await expect(publishPage.errataHeading).toBeVisible({ timeout: 15000 });
 
-        // Toggle Append Errata Page
+        // Toggle Append Errata Page and verify state change via web-first assertion
         const checkbox = publishPage.appendErrataCheckbox;
         await expect(checkbox).toBeVisible({ timeout: 10000 });
+        const wasChecked = await checkbox.getAttribute('aria-checked');
         await checkbox.click();
-        await page.waitForTimeout(600);
+        if (wasChecked !== null) {
+            await expect(checkbox).toHaveAttribute('aria-checked', wasChecked === 'true' ? 'false' : 'true');
+        }
 
-        // Verify Errata dropdown button
+        // Open Errata dropdown and verify ErrataSheet & MultiErrataSheet options
         const errataSelect = publishPage.errataTypesCombobox;
-        if (await errataSelect.isVisible().catch(() => false)) {
-            await errataSelect.click();
-            await page.waitForTimeout(500);
-            await expect(page.getByText('ErrataSheet').first()).toBeVisible({ timeout: 5000 });
-            await expect(page.getByText('MultiErrataSheet').first()).toBeVisible({ timeout: 5000 });
+        await expect(errataSelect).toBeVisible({ timeout: 10000 });
+        await errataSelect.click();
 
-            // Select ErrataSheet
-            await page.getByText('ErrataSheet').first().click();
-            await page.waitForTimeout(400);
+        const errataSheetOpt = page.getByText('ErrataSheet', { exact: true }).first();
+        const multiErrataOpt = page.getByText('MultiErrataSheet', { exact: true }).first();
+        await expect(errataSheetOpt).toBeVisible({ timeout: 5000 });
+        await expect(multiErrataOpt).toBeVisible({ timeout: 5000 });
 
-            // Close dropdown if still open
-            if (await page.getByText('MultiErrataSheet').isVisible().catch(() => false)) {
-                await page.keyboard.press('Escape');
-            }
+        await errataSheetOpt.click();
+        if (await multiErrataOpt.isVisible()) {
+            await page.keyboard.press('Escape');
+            await expect(multiErrataOpt).toBeHidden({ timeout: 5000 });
         }
 
         console.log('[PUB-TC013] Errata options and append behaviour verified.');
@@ -416,76 +372,78 @@ test.describe('Publish – Section 1: Transcript & Metadata Business Workflows',
     });
 
     // ==========================================
-    // PUB-TC014 (Additional): Metadata, Confidentiality & 30(b)(6) Persistence
+    // PUB-TC014: Metadata, Confidentiality & 30(b)(6) Persistence
     // ==========================================
     test('PUB-TC014: Configure Metadata fields, Confidentiality level, and 30(b)(6) switch persistence', async ({ }, testInfo) => {
         test.setTimeout(60000);
 
-        // Ensure no stray dropdowns are active
-        await page.keyboard.press('Escape');
-        await page.waitForTimeout(400);
-
         await expect(publishPage.metadataHeading).toBeVisible({ timeout: 15000 });
         await publishPage.metadataHeading.scrollIntoViewIfNeeded();
 
-        // Verify and update Proceeding Type
+        // Update Proceeding Type
         const procTypeCombobox = publishPage.proceedingTypeCombobox;
         await procTypeCombobox.scrollIntoViewIfNeeded();
-        if (await procTypeCombobox.isVisible().catch(() => false)) {
-            await procTypeCombobox.click();
-            await page.waitForTimeout(400);
-            const depOption = page.getByRole('option', { name: 'Deposition' }).or(page.locator('[role="option"]:has-text("Deposition")')).first();
-            if (await depOption.isVisible().catch(() => false)) {
-                await depOption.click();
-            } else {
-                await page.keyboard.press('Escape');
-            }
-        }
+        await expect(procTypeCombobox).toBeVisible({ timeout: 10000 });
+        await procTypeCombobox.click();
 
-        // Verify Confidentiality dropdown levels
+        const depOption = page.getByRole('option', { name: 'Deposition' })
+            .or(page.locator('[role="option"]:has-text("Deposition")'))
+            .first();
+        await expect(depOption).toBeVisible({ timeout: 5000 });
+        await depOption.click();
+        await expect(procTypeCombobox).toContainText('Deposition', { timeout: 5000 });
+
+        // Verify all 3 Confidentiality dropdown levels and select 'Confidential'
         const confCombobox = publishPage.confidentialityCombobox;
         await confCombobox.scrollIntoViewIfNeeded();
+        await expect(confCombobox).toBeVisible({ timeout: 10000 });
         await confCombobox.click();
-        await page.waitForTimeout(500);
 
-        const nonConfOption = page.getByRole('option', { name: 'Non-Confidential' }).or(page.locator('[role="option"]:has-text("Non-Confidential")')).first();
-        const confOption = page.getByRole('option', { name: 'Confidential' }).or(page.locator('[role="option"]:has-text("Confidential")')).first();
-        const highConfOption = page.getByRole('option', { name: 'Highly Confidential' }).or(page.locator('[role="option"]:has-text("Highly Confidential")')).first();
+        const nonConfOption = page.getByRole('option', { name: 'Non-Confidential', exact: true })
+            .or(page.getByText('Non-Confidential', { exact: true }))
+            .first();
+        const confOption = page.getByRole('option', { name: 'Confidential', exact: true })
+            .or(page.getByText('Confidential', { exact: true }))
+            .last();
+        const highConfOption = page.getByRole('option', { name: 'Highly Confidential', exact: true })
+            .or(page.getByText('Highly Confidential', { exact: true }))
+            .first();
 
-        await expect(nonConfOption.or(page.getByText('Non-Confidential').first())).toBeVisible({ timeout: 5000 });
-        await expect(confOption.or(page.getByText('Confidential').last())).toBeVisible({ timeout: 5000 });
-        await expect(highConfOption.or(page.getByText('Highly Confidential').first())).toBeVisible({ timeout: 5000 });
+        await expect(nonConfOption).toBeVisible({ timeout: 5000 });
+        await expect(confOption).toBeVisible({ timeout: 5000 });
+        await expect(highConfOption).toBeVisible({ timeout: 5000 });
 
-        // Select 'Confidential' option
-        if (await confOption.isVisible().catch(() => false)) {
-            await confOption.click();
-        } else {
-            await page.getByText('Confidential').last().click();
-        }
-        await page.waitForTimeout(400);
+        await confOption.click();
+        await expect(confCombobox).toContainText('Confidential', { timeout: 5000 });
 
-        // Verify 30(b)(6) toggle switch
+        // Toggle 30(b)(6) switch and assert aria-checked changes via web-first expectation
         const switchBtn = publishPage.switch30b6;
         await switchBtn.scrollIntoViewIfNeeded();
         await expect(switchBtn).toBeVisible({ timeout: 10000 });
         const initialSwitchState = await switchBtn.getAttribute('aria-checked');
+        const expectedToggledState = initialSwitchState === 'true' ? 'false' : 'true';
         await switchBtn.click();
-        await page.waitForTimeout(400);
-        const toggledSwitchState = await switchBtn.getAttribute('aria-checked');
-        expect(toggledSwitchState).not.toBe(initialSwitchState);
+        await expect(switchBtn).toHaveAttribute('aria-checked', expectedToggledState, { timeout: 5000 });
 
-        // Save metadata changes
+        // Save metadata changes and await backend response cleanly
         const saveBtn = publishPage.metadataSaveButton;
         await saveBtn.scrollIntoViewIfNeeded();
-        if (await saveBtn.isVisible().catch(() => false)) {
-            await saveBtn.click();
-            await page.waitForTimeout(1000);
+        await expect(saveBtn).toBeVisible({ timeout: 10000 });
+        const metaSavePromise = page.waitForResponse(
+            res => res.url().includes('/api/') && ['POST', 'PUT', 'PATCH'].includes(res.request().method()),
+            { timeout: 15000 }
+        ).catch(() => null);
+        await saveBtn.click();
+        const metaSaveRes = await metaSavePromise;
+        if (metaSaveRes) {
+            expect(metaSaveRes.status()).toBeLessThan(400);
         }
+        await expect(saveBtn).toBeEnabled({ timeout: 10000 });
 
-        console.log(`[PUB-TC014] Metadata configured: Confidentiality and 30(b)(6) switch (${initialSwitchState} -> ${toggledSwitchState}) verified.`);
+        console.log(`[PUB-TC014] Metadata configured: Confidentiality and 30(b)(6) switch (${initialSwitchState} -> ${expectedToggledState}) verified.`);
         await captureStepProof(page, testInfo, {
             stepName: 'PUB_TC014_Metadata_Confidentiality_30b6',
-            description: `Configured Confidentiality level, toggled 30(b)(6) switch (${initialSwitchState} -> ${toggledSwitchState}), and verified persistence`
+            description: `Configured Confidentiality level, toggled 30(b)(6) switch (${initialSwitchState} -> ${expectedToggledState}), and verified persistence`
         });
     });
 });

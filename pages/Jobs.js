@@ -207,42 +207,56 @@ class JobsPage {
     }
 
     async navigateToPublish(transcriptPath = null) {
+        const { expect } = require('@playwright/test');
         await this.openPublishButton.waitFor({ state: 'visible', timeout: 25000 });
         await this.openPublishButton.click();
-        
+
         // Wait for URL to transition to /publish/
         await this.page.waitForURL(/\/publish\//i, { timeout: 35000 });
         await this.page.waitForLoadState('domcontentloaded').catch(() => {});
 
-        // Check if the setup screen is presented by actively waiting up to 12s
-        const isSetupScreen = await this.page.waitForSelector('text=Set up Publish job', { timeout: 12000 })
-            .then(() => true)
-            .catch(() => false);
+        const setupHeading = this.page.getByText('Set up Publish job').first();
+        const workspaceReady = this.page.locator('[role="tablist"]').first();
+        const unavailableHeading = this.page.getByRole('heading', { name: /Publish is unavailable/i }).first();
+        const tryAgainButton = this.page.getByRole('button', { name: /Try again/i }).first();
 
-        if (isSetupScreen) {
+        let state = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            state = await Promise.race([
+                setupHeading.waitFor({ state: 'visible', timeout: 20000 }).then(() => 'setup').catch(() => null),
+                workspaceReady.waitFor({ state: 'visible', timeout: 20000 }).then(() => 'workspace').catch(() => null),
+                unavailableHeading.waitFor({ state: 'visible', timeout: 20000 }).then(() => 'unavailable').catch(() => null)
+            ]);
+
+            if (state === 'unavailable' && attempt < 3) {
+                console.log(`[PUBLISH NAV] Transient "Publish is unavailable" on attempt ${attempt}; clicking Try again...`);
+                await tryAgainButton.click();
+                await unavailableHeading.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
+                continue;
+            }
+            break;
+        }
+
+        if (state === 'setup') {
             console.log('[PUBLISH NAV] Detected "Set up Publish job" screen...');
             if (transcriptPath) {
                 const fileInput = this.page.locator('input[type="file"]').first();
                 await fileInput.waitFor({ state: 'attached', timeout: 15000 });
                 await fileInput.setInputFiles(transcriptPath);
                 console.log(`[PUBLISH NAV] Uploaded initial transcript: ${transcriptPath}`);
-                await this.page.waitForTimeout(2000);
             }
             const processBtn = this.page.getByRole('button', { name: /Process/i }).first();
-            await processBtn.waitFor({ state: 'visible', timeout: 15000 });
-            // Wait for button to be enabled once transcript is processed
-            for (let i = 0; i < 25; i++) {
-                if (await processBtn.isEnabled().catch(() => false)) break;
-                await this.page.waitForTimeout(500);
-            }
+            await expect(processBtn).toBeVisible({ timeout: 15000 });
+            await expect(processBtn).toBeEnabled({ timeout: 25000 });
             await processBtn.click();
             console.log('[PUBLISH NAV] Clicked Process button, awaiting Publish workspace...');
-            // Wait for transition out of /setup into the Publish workspace
+            // Wait for transition out of /setup and for workspace tabs to render
             await this.page.waitForURL(url => url.pathname.includes('/publish/') && !url.pathname.includes('/setup'), { timeout: 45000 });
-            await this.page.waitForTimeout(3000);
-        } else {
+            await expect(workspaceReady).toBeVisible({ timeout: 30000 });
+        } else if (state === 'workspace') {
             console.log('[PUBLISH NAV] Direct entry into Publish workspace.');
-            await this.page.waitForTimeout(2000);
+        } else {
+            throw new Error('Publish workspace did not load (still unavailable after retries).');
         }
     }
 
