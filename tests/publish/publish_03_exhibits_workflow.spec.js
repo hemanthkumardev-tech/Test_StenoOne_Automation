@@ -1,22 +1,16 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
-const CasesPage = require('../../pages/Cases');
-const JobsPage = require('../../pages/Jobs');
-const PublishPage = require('../../pages/Publish');
 const { captureStepProof } = require('../../helpers/evidenceCapture');
-const { createAuthenticatedContext, ensureAuthenticated } = require('../../helpers/authHelper');
+const { setupPublishTestWorkspace } = require('../../helpers/publishTestSetup');
 
 test.describe.configure({ mode: 'serial' });
 
 test.describe('Publish – Section 3: Exhibits Business Workflows', () => {
-    /** @type {import('@playwright/test').BrowserContext} */
-    let context;
     /** @type {import('@playwright/test').Page} */
     let page;
-    let casesPage;
-    let jobsPage;
     let publishPage;
+    let cleanupWorkspace;
 
     // Test assets
     const testAssetsDir = path.join(__dirname, '..', '..', 'test-data', 'publish_assets', 'Publish_Test_Assets');
@@ -25,58 +19,21 @@ test.describe('Publish – Section 3: Exhibits Business Workflows', () => {
     const exhibit1 = path.join(eberlineDir, 'Exhibits', 'Exhibit_1_CV_Fictional.pdf');
     const exhibit2 = path.join(eberlineDir, 'Exhibits', 'Exhibit_2_Hospital_Chart_Fictional.pdf');
 
-    const targetCaseName = 'Case_PW_1545';
-    let dynamicJobName = '';
-
     test.beforeAll(async ({ browser }) => {
-        test.setTimeout(120000);
-        ({ context, page } = await createAuthenticatedContext(browser));
-        casesPage = new CasesPage(page);
-        jobsPage = new JobsPage(page);
-        publishPage = new PublishPage(page);
-
-        // 1. Authenticate and enter Cases
-        await ensureAuthenticated(page, context);
-
-        // 2. Open dedicated test Case
-        const caseSearch = casesPage.searchInput;
-        await caseSearch.waitFor({ state: 'visible', timeout: 30000 });
-        await caseSearch.fill(targetCaseName);
-        await page.waitForTimeout(1000);
-        await casesPage.caseRows.first().locator('td').first().click();
-        await page.waitForURL(/\/cases\/[a-f0-9-]+/i, { timeout: 20000 });
-        await expect(jobsPage.jobsHeading).toBeVisible({ timeout: 15000 });
-
-        // 3. Create fresh dynamic Job for Exhibits testing
-        const stamp = Date.now().toString();
-        dynamicJobName = `Job_PUB_EXH_${stamp}`;
-        console.log(`[SETUP] Creating fresh job: "${dynamicJobName}" under dedicated Case`);
-        await jobsPage.openCreateJobModal();
-        await jobsPage.fillJobDetails({
-            name: dynamicJobName,
-            category: 'Deposition',
-            clientJobRef: `REF-EXH-${stamp}`,
-            mode: 'Remote',
-            description: `Dynamic Publish Exhibits test job created at ${stamp}`
+        test.setTimeout(150000);
+        const workspace = await setupPublishTestWorkspace({
+            browser,
+            prefix: 'PUB_EXH',
+            transcriptPath: eberlineMdb
         });
-        await jobsPage.submitCreateJob();
-        await jobsPage.createJobDialog.waitFor({ state: 'hidden', timeout: 35000 });
-
-        // 4. Open fresh Job Details
-        const newJobRow = jobsPage.rowForJob(dynamicJobName);
-        await expect(newJobRow).toBeVisible({ timeout: 25000 });
-        await newJobRow.locator('td').first().click();
-        await page.waitForURL(/\/jobs\/[a-f0-9-]+/i, { timeout: 20000 });
-        console.log(`[SETUP] Job Details opened: ${page.url()}`);
-
-        // 5. Open Publish
-        await jobsPage.navigateToPublish(eberlineMdb);
-        await expect(page).toHaveURL(/.*\/publish\/.*/, { timeout: 35000 });
+        ({ page, publishPage } = workspace);
+        cleanupWorkspace = workspace.cleanup;
     });
 
     test.afterAll(async () => {
-        if (context) {
-            await context.close().catch(() => {});
+        test.setTimeout(60000);
+        if (cleanupWorkspace) {
+            await cleanupWorkspace();
         }
     });
 

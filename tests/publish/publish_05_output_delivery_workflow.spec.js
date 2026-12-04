@@ -1,84 +1,43 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
-const CasesPage = require('../../pages/Cases');
-const JobsPage = require('../../pages/Jobs');
-const PublishPage = require('../../pages/Publish');
 const { captureStepProof } = require('../../helpers/evidenceCapture');
-const { createAuthenticatedContext, ensureAuthenticated } = require('../../helpers/authHelper');
+const { setupPublishTestWorkspace } = require('../../helpers/publishTestSetup');
 
 test.describe.configure({ mode: 'serial' });
 
 test.describe('Publish – Section 5: Output Configuration & Deliverables Delivery Workflow', () => {
     let page;
-    let context;
     let publishPage;
-    let jobsPage;
-    let casesPage;
+    let cleanupWorkspace;
 
-    const dedicatedCaseName = 'Case_PW_1545';
-    const timestamp = Date.now();
-    const dynamicJobName = `Job_PUB_OUT_${timestamp}`;
     const eberlineMdb = path.resolve(__dirname, '../../test-data/publish_assets/Publish_Test_Assets/Eberline_Job/Transcript/eberline.mdb');
     const deliverablesDir = path.resolve(__dirname, '../../test-results/deliverables');
 
     test.beforeAll(async ({ browser }) => {
-        test.setTimeout(120000);
+        test.setTimeout(150000);
         // Ensure deliverables directory exists
         if (!fs.existsSync(deliverablesDir)) {
             fs.mkdirSync(deliverablesDir, { recursive: true });
         }
 
-        ({ context, page } = await createAuthenticatedContext(browser, {
-            viewport: { width: 1440, height: 900 },
-            acceptDownloads: true
-        }));
-        publishPage = new PublishPage(page);
-        jobsPage = new JobsPage(page);
-        casesPage = new CasesPage(page);
-
-        // 1. Authenticate and enter Cases
-        await ensureAuthenticated(page, context);
-
-        // 2. Select Dedicated Case
-        const caseSearch = casesPage.searchInput;
-        await caseSearch.waitFor({ state: 'visible', timeout: 30000 });
-        await caseSearch.fill(dedicatedCaseName);
-        await page.waitForTimeout(1000);
-        await casesPage.caseRows.first().locator('td').first().click();
-        await page.waitForURL(/\/cases\/[a-f0-9-]+/i, { timeout: 20000 });
-        await expect(jobsPage.jobsHeading).toBeVisible({ timeout: 15000 });
-
-        // 3. Create fresh dynamic Job
-        const stamp = Date.now().toString();
-        const dynamicJobName = `Job_PUB_OUT_${stamp}`;
-        console.log(`[SETUP] Creating fresh job: "${dynamicJobName}" under dedicated Case`);
-        await jobsPage.openCreateJobModal();
-        await jobsPage.fillJobDetails({
-            name: dynamicJobName,
-            category: 'Deposition',
-            clientJobRef: `REF-OUT-${stamp}`,
-            mode: 'Remote',
-            description: `Dynamic Publish Output test job created at ${stamp}`
+        const workspace = await setupPublishTestWorkspace({
+            browser,
+            prefix: 'PUB_OUT',
+            transcriptPath: eberlineMdb,
+            contextOptions: {
+                viewport: { width: 1440, height: 900 },
+                acceptDownloads: true
+            }
         });
-        await jobsPage.submitCreateJob();
-        await jobsPage.createJobDialog.waitFor({ state: 'hidden', timeout: 35000 });
-
-        // 4. Open fresh Job Details
-        const newJobRow = jobsPage.rowForJob(dynamicJobName);
-        await expect(newJobRow).toBeVisible({ timeout: 25000 });
-        await newJobRow.locator('td').first().click();
-        await page.waitForURL(/\/jobs\/[a-f0-9-]+/i, { timeout: 20000 });
-        console.log(`[SETUP] Job Details opened: ${page.url()}`);
-
-        // 5. Open Publish
-        await jobsPage.navigateToPublish(eberlineMdb);
-        await expect(page).toHaveURL(/.*\/publish\/.*/, { timeout: 35000 });
+        ({ page, publishPage } = workspace);
+        cleanupWorkspace = workspace.cleanup;
     });
 
     test.afterAll(async () => {
-        if (context) {
-            await context.close().catch(() => {});
+        test.setTimeout(60000);
+        if (cleanupWorkspace) {
+            await cleanupWorkspace();
         }
     });
 
