@@ -17,13 +17,16 @@ class LoginPage {
             .or(page.getByText('Dashboard'))
             .or(page.locator('button:has-text("Logout"), button:has-text("Cases")'))
             .first();
-        this.errorMessage = page.locator('[role="alert"], .error, .toast-error, [data-testid="error-message"]').first();
+        // Require non-empty text so empty accessibility/toast live regions never false-trigger
+        this.errorMessage = page.locator('[role="alert"], .error, .toast-error, [data-testid="error-message"]')
+            .filter({ hasText: /\S/ })
+            .first();
     }
 
     async navigateToLoginPage(url = (process.env.BASE_URL ? `${process.env.BASE_URL.replace(/\/+$/, '')}/login` : 'https://dev.steno.one/login')) {
         for (let attempt = 1; attempt <= 3; attempt++) {
             try {
-                const response = await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+                const response = await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
                 const status = response ? response.status() : 200;
                 const isCloudflareError = await this.page.locator('text=/Error code 52[0-9]|Connection timed out|Bad gateway/i').isVisible({ timeout: 1500 }).catch(() => false);
                 if ((status >= 500 || isCloudflareError) && attempt < 3) {
@@ -31,7 +34,7 @@ class LoginPage {
                     await this.page.waitForTimeout(3000);
                     continue;
                 }
-                await this.emailInput.waitFor({ state: 'visible', timeout: 20000 });
+                await this.emailInput.waitFor({ state: 'visible', timeout: 15000 });
                 return;
             } catch (err) {
                 if (attempt >= 3) throw err;
