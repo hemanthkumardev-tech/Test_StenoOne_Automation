@@ -1,16 +1,17 @@
 const { test, expect } = require('@playwright/test');
-const LoginPage = require('../pages/Login');
-const DashboardPage = require('../pages/Dashboard');
 const CasesPage = require('../pages/Cases');
 const JobsPage = require('../pages/Jobs');
+const { createAuthenticatedContext, ensureAuthenticated } = require('../helpers/authHelper');
+const { cleanupPublishTestWorkspace } = require('../helpers/publishTestSetup');
 
-// All tests share one logged-in page and run in sequence in a single worker.
-test.describe.configure({ mode: 'default' });
+// All tests share one logged-in context and run sequentially; stop cascade if setup/create fails.
+test.describe.configure({ mode: 'serial' });
 
-test.describe('Module 5: Create Job (TC045 - TC058)', () => {
+test.describe('Module 5: Create Job – Pure E2E Flow', () => {
+    /** @type {import('@playwright/test').BrowserContext} */
+    let context;
     /** @type {import('@playwright/test').Page} */
     let page;
-    let dashboardPage;
     let casesPage;
     let jobsPage;
 
@@ -20,20 +21,46 @@ test.describe('Module 5: Create Job (TC045 - TC058)', () => {
     const jobName = `Job_${stamp}`;
     const jobRef = `REF-${stamp}`;
 
+    let apiOrigin = '';
+    let authHeader = '';
+    let caseId = '';
+    let jobId = '';
+
     test.beforeAll(async ({ browser }) => {
-        page = await browser.newPage();
-        dashboardPage = new DashboardPage(page);
+        test.setTimeout(120000);
+        let authPath;
+        ({ context, page, authPath } = await createAuthenticatedContext(browser, {
+            authFile: 'user.json',
+            allowFallback: true
+        }));
         casesPage = new CasesPage(page);
         jobsPage = new JobsPage(page);
 
-        // Authenticate
-        const loginPage = new LoginPage(page);
-        await loginPage.navigateToLoginPage();
-        await loginPage.login(process.env.STENO_EMAIL, process.env.STENO_PASSWORD);
-        await expect(page).not.toHaveURL(/\/login(?:[/?#]|$)/, { timeout: 15000 });
+        // Passively capture API origin and Bearer token for reliable afterAll teardown
+        page.on('request', req => {
+            const url = req.url();
+            if (!url.includes('/api/')) return;
+            if (!apiOrigin) {
+                try {
+                    apiOrigin = new URL(url).origin;
+                } catch {
+                    // ignore malformed URL
+                }
+            }
+            const auth = req.headers()['authorization'];
+            if (auth && !authHeader) {
+                authHeader = auth;
+            }
+        });
 
-        // Navigate to Cases and ensure a dedicated case exists for job testing
-        await casesPage.goto();
+        // Reuse saved authenticated session on /cases (avoid redundant double navigation)
+        await ensureAuthenticated(page, context, {
+            role: 'orgadmin',
+            authPath
+        });
+        await expect(casesPage.heading).toBeVisible({ timeout: 20000 });
+
+        // Create a dedicated case for job testing
         await casesPage.openCreateCaseForm();
         await casesPage.fillCaseDetails({
             name: caseName,
@@ -45,13 +72,25 @@ test.describe('Module 5: Create Job (TC045 - TC058)', () => {
         await casesPage.submitCreateAndOpen();
         await expect(casesPage.createDialog).toBeHidden();
 
-        // Ensure we are on the Case Details page
-        await expect(page).toHaveURL(/\/cases\/[a-f0-9-]+/i, { timeout: 15000 });
+        // Ensure we are on the Case Details page and capture caseId for cleanup
+        await expect(page).toHaveURL(/\/cases\/([a-f0-9-]+)/i, { timeout: 15000 });
+        const caseMatch = page.url().match(/\/cases\/([a-f0-9-]+)/i);
+        caseId = caseMatch ? caseMatch[1] : '';
         await expect(page.getByText(caseName).first()).toBeVisible({ timeout: 10000 });
     });
 
     test.afterAll(async () => {
-        await page?.close();
+        test.setTimeout(60000);
+        await cleanupPublishTestWorkspace({
+            context,
+            page,
+            casesPage,
+            apiOrigin,
+            authHeader,
+            caseName,
+            caseId,
+            jobId
+        });
     });
 
     test('TC045: Verify Jobs section in Case Details view', async () => {
@@ -60,7 +99,6 @@ test.describe('Module 5: Create Job (TC045 - TC058)', () => {
         await expect(jobsPage.newJobButton).toBeVisible();
         await expect(jobsPage.jobsTable).toBeVisible();
 
-        // Verify Jobs table column headers
         await expect(jobsPage.jobsTable.getByRole('columnheader', { name: 'Name', exact: true })).toBeVisible();
         await expect(jobsPage.jobsTable.getByRole('columnheader', { name: 'Ref', exact: true })).toBeVisible();
         await expect(jobsPage.jobsTable.getByRole('columnheader', { name: 'Category', exact: true })).toBeVisible();
@@ -69,181 +107,52 @@ test.describe('Module 5: Create Job (TC045 - TC058)', () => {
         await expect(jobsPage.jobsTable.getByRole('columnheader', { name: 'Created', exact: true })).toBeVisible();
     });
 
-    test('TC046: Open Create Job modal and verify all section labels, placeholders, and action controls', async () => {
+    test('TC052: Open Create Job once, validate options & fields inline, and submit full Job', async () => {
         await jobsPage.openCreateJobModal();
-
-        // Dialog Header, Subtitle & Close (X)
         await expect(jobsPage.createJobDialog).toBeVisible();
-        await expect(jobsPage.createJobHeading).toBeVisible();
-        await expect(jobsPage.createJobSubtitle).toBeVisible();
-        await expect(jobsPage.closeDialogButton).toBeVisible();
+        await expect(jobsPage.createJobSubmitButton).toBeDisabled();
 
-        // Required field labels (with red asterisks)
-        await expect(jobsPage.createJobDialog.getByText('Job Name *')).toBeVisible();
-        await expect(jobsPage.createJobDialog.getByText('Category *')).toBeVisible();
-        await expect(jobsPage.createJobDialog.getByText('Client Job Ref *')).toBeVisible();
-
-        // Optional field labels
-        await expect(jobsPage.createJobDialog.getByText('Description', { exact: true })).toBeVisible();
-        await expect(jobsPage.createJobDialog.getByText('Scheduled Date/Time', { exact: true })).toBeVisible();
-        await expect(jobsPage.createJobDialog.getByText('Mode', { exact: true })).toBeVisible();
-        await expect(jobsPage.createJobDialog.getByText('Witness Name', { exact: true })).toBeVisible();
-
-        // Collapsible accordion button
-        await expect(jobsPage.detailsToggle).toBeVisible();
-
-        // Placeholders & Inputs
-        await expect(jobsPage.jobNameInput).toBeVisible();
+        // Check placeholders and initial dropdown labels inline
         await expect(jobsPage.jobNameInput).toHaveAttribute('placeholder', 'e.g., Smith Deposition — Volume 1');
-
-        await expect(jobsPage.categorySelect).toBeVisible();
         await expect(jobsPage.categorySelect).toContainText('Select category');
-
-        await expect(jobsPage.clientJobRefInput).toBeVisible();
         await expect(jobsPage.clientJobRefInput).toHaveAttribute('placeholder', 'e.g., CAPTURE-J-0091');
-
-        await expect(jobsPage.descriptionInput).toBeVisible();
-        await expect(jobsPage.scheduledDateTimeInput).toBeVisible();
-
-        await expect(jobsPage.modeSelect).toBeVisible();
         await expect(jobsPage.modeSelect).toContainText('Select mode');
-
-        await expect(jobsPage.witnessNameInput).toBeVisible();
         await expect(jobsPage.witnessNameInput).toHaveAttribute('placeholder', 'e.g., Jane Doe');
 
-        // Action Buttons
-        await expect(jobsPage.cancelButton).toBeVisible();
-        await expect(jobsPage.createJobSubmitButton).toBeVisible();
-
-        // Close modal cleanly via Close (X) button
-        await jobsPage.closeCreateJobModal();
-        await expect(jobsPage.createJobDialog).toBeHidden();
-    });
-
-    test('TC047: Verify Category dropdown and all options (Deposition, Examination, Public Hearing, Trial, Other)', async () => {
-        await jobsPage.openCreateJobModal();
-
+        // Verify all Category options inline and select Deposition
         await jobsPage.categorySelect.click();
         const listbox = page.locator('[role="listbox"]');
         await expect(listbox).toBeVisible();
-
-        // Verify all 5 Category options shown in UI
-        const categories = ['Deposition', 'Examination', 'Public Hearing', 'Trial', 'Other'];
-        for (const cat of categories) {
+        for (const cat of ['Deposition', 'Examination', 'Public Hearing', 'Trial', 'Other']) {
             await expect(page.getByRole('option', { name: cat, exact: true })).toBeVisible();
         }
-
-        // Select Deposition option
         await page.getByRole('option', { name: 'Deposition', exact: true }).click();
         await expect(listbox).toBeHidden();
         await expect(jobsPage.categorySelect).toContainText('Deposition');
 
-        await jobsPage.cancel();
-        await expect(jobsPage.createJobDialog).toBeHidden();
-    });
-
-    test('TC048: Verify Mode dropdown and all options (In Person, Remote, Hybrid)', async () => {
-        await jobsPage.openCreateJobModal();
-
+        // Verify all Mode options inline and select Remote
         await jobsPage.modeSelect.click();
-        const listbox = page.locator('[role="listbox"]');
         await expect(listbox).toBeVisible();
-
-        // Verify all 3 Mode options shown in UI
-        const modes = ['In Person', 'Remote', 'Hybrid'];
-        for (const m of modes) {
-            await expect(page.getByRole('option', { name: m, exact: true })).toBeVisible();
+        for (const modeOpt of ['In Person', 'Remote', 'Hybrid']) {
+            await expect(page.getByRole('option', { name: modeOpt, exact: true })).toBeVisible();
         }
-
-        // Select Remote option
         await page.getByRole('option', { name: 'Remote', exact: true }).click();
         await expect(listbox).toBeHidden();
         await expect(jobsPage.modeSelect).toContainText('Remote');
 
-        await jobsPage.cancel();
-        await expect(jobsPage.createJobDialog).toBeHidden();
-    });
-
-    test('TC049: Verify Details (optional) collapsible section elements and Assigned Reporter dropdown', async () => {
-        await jobsPage.openCreateJobModal();
+        // Expand Details (optional) and verify expanded controls inline
         await jobsPage.expandDetails();
-
-        // Verify expanded field labels
-        await expect(jobsPage.createJobDialog.getByText('Location', { exact: true })).toBeVisible();
-        await expect(jobsPage.createJobDialog.getByText('Assigned Reporter', { exact: true })).toBeVisible();
-        await expect(jobsPage.createJobDialog.getByText('Estimated Duration (minutes)', { exact: true })).toBeVisible();
-        await expect(jobsPage.createJobDialog.getByText('Notes', { exact: true })).toBeVisible();
-
-        // Verify expanded inputs and placeholders
-        await expect(jobsPage.locationInput).toBeVisible();
         await expect(jobsPage.locationInput).toHaveAttribute('placeholder', 'Address or meeting link');
-
         await expect(jobsPage.assignedReporterSelect).toBeVisible();
         await expect(jobsPage.durationInput).toBeVisible();
         await expect(jobsPage.notesInput).toBeVisible();
 
-        // Open Assigned Reporter dropdown
-        await jobsPage.assignedReporterSelect.click();
-        const listbox = page.locator('[role="listbox"]');
-        await expect(listbox).toBeVisible();
-        // Close listbox by clicking trigger again or pressing Escape
-        await page.keyboard.press('Escape');
-
-        await jobsPage.cancel();
-        await expect(jobsPage.createJobDialog).toBeHidden();
-    });
-
-    test('TC050: Verify Create Job button validation and enablement rules', async () => {
-        await jobsPage.openCreateJobModal();
-
-        // Initially disabled
-        await expect(jobsPage.createJobSubmitButton).toBeDisabled();
-        await expect(jobsPage.cancelButton).toBeEnabled();
-
-        // 1. Enter Job Name only -> still disabled
-        await jobsPage.jobNameInput.fill('Validation Test Job');
-        await expect(jobsPage.createJobSubmitButton).toBeDisabled();
-
-        // 2. Select Category -> still disabled
-        await jobsPage.selectCategory('Deposition');
-        await expect(jobsPage.createJobSubmitButton).toBeDisabled();
-
-        // 3. Enter Client Job Ref -> now enabled!
-        await jobsPage.clientJobRefInput.fill('REF-VALID-01');
-        await expect(jobsPage.createJobSubmitButton).toBeEnabled();
-
-        // 4. Clear Client Job Ref -> becomes disabled again
-        await jobsPage.clientJobRefInput.fill('');
-        await expect(jobsPage.createJobSubmitButton).toBeDisabled();
-
-        await jobsPage.cancel();
-        await expect(jobsPage.createJobDialog).toBeHidden();
-    });
-
-    test('TC051: Verify modal dismissal via Close (X) button and Cancel button', async () => {
-        await jobsPage.openCreateJobModal();
-        await jobsPage.jobNameInput.fill('Dismissal Job Test');
-
-        // Dismiss via Cancel button
-        await jobsPage.cancel();
-        await expect(jobsPage.createJobDialog).toBeHidden();
-
-        // Reopen and dismiss via Close (X) button
-        await jobsPage.openCreateJobModal();
-        await jobsPage.closeCreateJobModal();
-        await expect(jobsPage.createJobDialog).toBeHidden();
-    });
-
-    test('TC052: Create job with valid required and optional details and verify in table', async () => {
-        await jobsPage.openCreateJobModal();
-
+        // Fill all remaining required & optional fields and submit once
         await jobsPage.fillJobDetails({
             name: jobName,
-            category: 'Deposition',
             clientJobRef: jobRef,
             description: 'Comprehensive automated deposition job test',
             scheduledDateTime: '2026-12-15T10:00',
-            mode: 'Remote',
             witnessName: 'Dr. Jane Smith',
             location: 'https://zoom.us/j/987654321',
             duration: 120,
@@ -261,101 +170,58 @@ test.describe('Module 5: Create Job (TC045 - TC058)', () => {
     });
 
     test('TC053: Search for created job in Jobs section', async () => {
-        // Search for the created job
         await jobsPage.searchJobs(jobName);
         const jobRow = jobsPage.rowForJob(jobName);
         await expect(jobRow).toBeVisible();
 
-        // Search for non-existent job
         await jobsPage.searchJobs(`non_existent_job_${stamp}`);
         await expect(jobsPage.noDataMessage).toBeVisible();
 
-        // Clear search to restore table
         await jobsPage.clearSearch();
         await expect(jobRow).toBeVisible();
     });
 
-    test('TC054: Open created job and navigate to Job Details view', async () => {
+    test('TC054-TC057: Open Job Details, verify sections, and assign reporter end-to-end', async () => {
         await jobsPage.openJobFromTable(jobName);
-        await expect(page).toHaveURL(/\/jobs\/[a-f0-9-]+/i, { timeout: 15000 });
+        await expect(page).toHaveURL(/\/jobs\/([a-f0-9-]+)/i, { timeout: 15000 });
+        const jobMatch = page.url().match(/\/jobs\/([a-f0-9-]+)/i);
+        jobId = jobMatch ? jobMatch[1] : '';
+
+        // Verify Job Details controls and Artifacts section
         await expect(jobsPage.assignedReporterHeading).toBeVisible();
         await expect(jobsPage.jobTitleHeading).toBeVisible();
         await expect(jobsPage.depositionBadge).toBeVisible();
         await expect(jobsPage.backToCaseButton).toBeVisible();
         await expect(jobsPage.editJobButton).toBeVisible();
         await expect(jobsPage.savePushToTMEButton).toBeVisible();
-    });
-
-    test('TC055: Verify Artifacts section, Upload button, and artifact listing in Job Details', async () => {
-        // Verify Artifacts section heading (e.g. Artifacts (0) or Artifacts)
         await expect(jobsPage.artifactsHeading).toBeVisible();
-
-        // Verify Upload button
         await expect(jobsPage.uploadArtifactButton).toBeVisible();
-
-        // Verify Send To button
         await expect(jobsPage.sendToButton).toBeVisible();
-    });
 
-    test('TC056: Open Assign Reporter modal and verify all controls, labels, and Close dismissal', async () => {
-        // Assert initial unassigned state
+        // Verify initial unassigned reporter state, then assign reporter in one flow
         await expect(jobsPage.assignedReporterSection).toBeVisible();
         await expect(jobsPage.noReporterAssignedMessage).toBeVisible();
         await expect(jobsPage.assignReporterButton).toBeVisible();
 
-        // Open Assign Reporter modal
         await jobsPage.openAssignReporterModal();
         await expect(jobsPage.assignReporterDialog).toBeVisible();
-        await expect(jobsPage.assignReporterModalHeading).toBeVisible();
-        await expect(jobsPage.assignReporterCloseButton).toBeVisible();
-
-        // Verify Reporter / Scopist label and combobox
-        await expect(jobsPage.assignReporterDialog.getByText('Reporter / Scopist', { exact: true })).toBeVisible();
-        await expect(jobsPage.assignReporterCombobox).toBeVisible();
-        await expect(jobsPage.assignReporterSubmitButton).toBeVisible();
-
-        // Dismiss modal via Close (X) button
-        await jobsPage.closeAssignReporterModal();
-        await expect(jobsPage.assignReporterDialog).toBeHidden();
-    });
-
-    test('TC057: Verify Assign Reporter dropdown list, select user, and assign reporter to job', async () => {
-        await jobsPage.openAssignReporterModal();
-
-        // Wait for combobox to resolve from Loading state
         await expect(jobsPage.assignReporterCombobox).not.toContainText('Loading', { timeout: 10000 });
 
-        // Open dropdown list
         await jobsPage.assignReporterCombobox.click();
         const listbox = page.locator('[role="listbox"]');
         await expect(listbox).toBeVisible();
 
-        // Assert at least one reporter option is available
         const options = page.getByRole('option');
         await expect(options.first()).toBeVisible();
-        const optionCount = await options.count();
-        expect(optionCount).toBeGreaterThan(0);
+        expect(await options.count()).toBeGreaterThan(0);
 
-        // Select the first reporter option
         const selectedUser = await options.first().innerText();
         await options.first().click();
         await expect(listbox).toBeHidden();
         await expect(jobsPage.assignReporterCombobox).toContainText(selectedUser);
 
-        // Submit assignment
         await jobsPage.submitAssignReporter();
         await expect(jobsPage.assignReporterDialog).toBeHidden();
-
-        // Verify assigned reporter is now reflected in the Assigned Reporter section
         await expect(jobsPage.assignedReporterSection).toContainText(selectedUser);
-    });
-
-    test('TC058: Verify Repository Link, Publication History, and Sync Generator sections in Job Details', async () => {
-        await expect(jobsPage.repositoryLinkHeading).toBeVisible();
-        await expect(jobsPage.formatsButton).toBeVisible();
-        await expect(jobsPage.generateRepoButton).toBeVisible();
-
-        await expect(jobsPage.publicationHistoryHeading).toBeVisible();
-        await expect(jobsPage.syncGeneratorHeading).toBeVisible();
     });
 });

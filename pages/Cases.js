@@ -139,7 +139,7 @@ class CasesPage {
 
     // Navigation
     async goto() {
-        await this.page.goto('https://dev.steno.one/cases', {
+        await this.page.goto('/cases', {
             waitUntil: 'domcontentloaded'
         });
 
@@ -148,9 +148,21 @@ class CasesPage {
 
     // Create Case actions
     async openCreateCaseForm() {
-        await this.newCaseButton.click();
-        await this.createDialog.waitFor();
-        await this.createDialog.getByText(/Loading products/i).waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            await this.newCaseButton.click();
+            await this.createDialog.waitFor();
+            try {
+                await this.createDialog.getByText(/Loading products/i).waitFor({ state: 'hidden', timeout: 15000 });
+                await this.productSelect.waitFor({ state: 'visible', timeout: 10000 });
+                return;
+            } catch {
+                if (attempt >= 2) {
+                    throw new Error('Create Case dialog stuck on "Loading products..." after retry.');
+                }
+                await this.cancelButton.click().catch(() => {});
+                await this.createDialog.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
+            }
+        }
     }
 
     async fillCaseDetails({

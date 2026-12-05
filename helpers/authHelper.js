@@ -59,6 +59,7 @@ async function createAuthenticatedContext(browser, options = {}) {
  * @param {{
  *   targetUrl?: string,
  *   authPath?: string,
+ *   role?: 'sync_admin' | 'orgadmin' | 'superadmin',
  *   allowOrgAdminFallback?: boolean,
  *   allowStenoFallback?: boolean
  * }} [options]
@@ -67,6 +68,7 @@ async function ensureAuthenticated(page, context, options = {}) {
     const {
         targetUrl = `${DEFAULT_BASE_URL}/cases`,
         authPath = SYNC_ADMIN_AUTH_PATH,
+        role = 'sync_admin',
         allowOrgAdminFallback = false,
         allowStenoFallback = true
     } = options;
@@ -110,23 +112,33 @@ async function ensureAuthenticated(page, context, options = {}) {
     const hasNoRole = await noRoleBanner.isVisible().catch(() => false);
 
     if (onLoginPage || hasNoRole || apiUnauthorized) {
-        console.log('[AUTH] Session expired or missing role, logging in as sync admin...');
-        const email = (
-            process.env.SYNC_ADMIN_EMAIL ||
-            (allowOrgAdminFallback ? process.env.ORGANIZATIONADMIN_EMAIL : '') ||
-            (allowStenoFallback ? process.env.STENO_EMAIL : '') ||
-            ''
-        ).trim();
-        const password = (
-            process.env.SYNC_ADMIN_PASSWORD ||
-            (allowOrgAdminFallback ? process.env.ORGANIZATIONADMIN_PASSWORD : '') ||
-            (allowStenoFallback ? process.env.STENO_PASSWORD : '') ||
-            ''
-        ).trim();
+        console.log(`[AUTH] Session expired or missing role, logging in as ${role}...`);
+        let email = '';
+        let password = '';
+        if (role === 'orgadmin') {
+            email = (process.env.STENO_EMAIL || process.env.ORGANIZATIONADMIN_EMAIL || '').trim();
+            password = (process.env.STENO_PASSWORD || process.env.ORGANIZATIONADMIN_PASSWORD || '').trim();
+        } else if (role === 'superadmin') {
+            email = (process.env.SUPERADMIN_EMAIL || '').trim();
+            password = (process.env.SUPERADMIN_PASSWORD || '').trim();
+        } else {
+            email = (
+                process.env.SYNC_ADMIN_EMAIL ||
+                (allowOrgAdminFallback ? process.env.ORGANIZATIONADMIN_EMAIL : '') ||
+                (allowStenoFallback ? process.env.STENO_EMAIL : '') ||
+                ''
+            ).trim();
+            password = (
+                process.env.SYNC_ADMIN_PASSWORD ||
+                (allowOrgAdminFallback ? process.env.ORGANIZATIONADMIN_PASSWORD : '') ||
+                (allowStenoFallback ? process.env.STENO_PASSWORD : '') ||
+                ''
+            ).trim();
+        }
 
         if (!email || !password) {
             throw new Error(
-                'SYNC_ADMIN_EMAIL and SYNC_ADMIN_PASSWORD are missing in environment variables'
+                `Credentials for role "${role}" are missing in environment variables`
             );
         }
 
